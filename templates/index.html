@@ -1074,6 +1074,21 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
   padding-top: 4px; border-top: 1px dashed var(--border); margin-top: 4px;
 }
 
+/* ── 「忽略某周之前的课程」对话框（#ignoreBeforeWeekModal，见 §4.18） ── */
+.ignore-week-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.ignore-week-row label { font-size: 12.5px; font-weight: 700; color: var(--text); }
+.ignore-week-row input[type="number"] {
+  width: 84px; height: 34px; padding: 0 10px;
+  font-size: 14px; font-weight: 700; font-family: inherit;
+  text-align: center; color: var(--text); background: var(--bg);
+  border: 1.5px solid var(--border); border-radius: var(--radius-sm); outline: none;
+  transition: border-color var(--transition), box-shadow var(--transition);
+}
+.ignore-week-row input[type="number"]:focus { border-color: var(--primary); box-shadow: var(--ring); }
+.ignore-week-row .ignore-week-unit { font-size: 12.5px; color: var(--text-secondary); }
+
 /* ── Course Modal ───────────────────────── */
 .course-modal { max-width: 960px; width: 95%; max-height: 86vh; }
 .course-grid-wrapper { overflow: auto; max-height: 58vh; }
@@ -1495,6 +1510,14 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
             onclick="toggleMenu('menuEdit', event)">编辑<span class="menu-caret">▾</span></button>
     <div class="menu-panel menu-panel-wide" role="menu">
       <button class="menu-item" role="menuitem" onclick="menuRun(openTemplateEditor)">编辑值班模板…</button>
+      <!-- 批量忽略「早于某周就结课」的课程（手动忽略的批量入口，见 §4.18）。
+           它会弹对话框，所以照 §4.12 第 1 条走 menuRun（先收起菜单再开弹窗）。 -->
+      <button class="menu-item" role="menuitem" id="menuIgnoreBeforeWeek"
+              onclick="menuRun(openIgnoreBeforeWeek)">忽略某周之前的课程…</button>
+      <!-- 一键清除所有同学的全部手动忽略课程（通过 #confirmModal 弹出确认框，见 §4.18.1）。
+           会弹确认弹窗，所以照 §4.12 第 1 条走 menuRun（先收起菜单再开弹窗）。 -->
+      <button class="menu-item" role="menuitem" id="menuClearAllIgnored"
+              onclick="menuRun(clearAllIgnoredCourses)">清除所有忽略课程…</button>
       <div class="menu-sep"></div>
       <!-- 「限制每人每周班次」：开关 + 数值框（勾选后才生效，未勾选时数值框置灰） -->
       <label class="opt-row menu-opt" for="maxShiftsToggle"
@@ -1789,7 +1812,13 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
           两种锁定都会随「导出/导入数据」一起保存。</p>
         <p><strong>6. 课表管理</strong>：点击学生姓名查看课表，<strong>点击课表里的课程块即可忽略该课程</strong>
           （排班时不再把该时段当作冲突），再点一次取消。忽略<strong>只有手动这一种来源</strong>——
-          程序不会按课程名或周次自动忽略任何课程；弹窗顶部的「清除忽略」可一次取消该同学的全部忽略。
+          程序不会按课程名自动忽略任何课程；弹窗顶部的「清除忽略」可一次取消该同学的全部忽略。<br>
+          要批量处理，用顶部<b>「编辑」菜单 →「忽略某周之前的课程…」</b>：在弹出的窗口里填入周数 N，
+          点「忽略」后，<strong>在第 N 周之前就已全部结课</strong>的课程会被一次性标记为忽略
+          （<strong>第 N 周本身不忽略</strong>；只要某门课有任意一周落在第 N 周或更晚，它就照常参与冲突判断）。
+          这一步仍然只是手动标记，之后可以照常在课表弹窗里把某门课单独点回来。<br>
+          若想一次性清空所有同学的全部忽略，用顶部<b>「编辑」菜单 →「清除所有忽略课程…」</b>，
+          在弹出的确认框里点<b>「确认」</b>即可（点「取消」不会改动）。<br>
           调整完忽略后，点左下角<strong>「开始排班」</strong>重新分配即可。</p>
         <p><strong>7. 值班模板</strong>：顶部<b>「编辑」菜单 → 编辑值班模板…</b>可自定义每个班次的<strong>值班时间、值班人数、单双周</strong>，
           自由<strong>添加/删除/排序</strong>班次，并单独设置与该时段<strong>冲突的课程节次</strong>。<br>
@@ -1902,6 +1931,33 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeAbout();openGuide()">查看使用指南</button>
       <button class="btn btn-primary" onclick="closeAbout()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 「忽略某周之前的课程」弹窗（「编辑」菜单 → 忽略某周之前的课程…） =====
+     DOM 位置：排在 #confirmModal 之后、#templateModal 之前，与其它弹窗一样是 body 直接子元素
+     （§6.7 的层叠前提不被破坏：只要它不插到 #confirmModal 与 #templateModal 之间改变
+     「确认框在模板窗之前」这个事实即可 —— 它自己不弹确认框，放这里最安全）。
+     不监听「点击外部关闭」以外的东西：本窗内容只有一个数字框，误点丢不了多少信息，
+     所以照常保留 click-outside 关闭。 -->
+<div class="modal-overlay" id="ignoreBeforeWeekModal">
+  <div class="modal" style="max-width:440px;">
+    <div class="modal-header">
+      <h3>忽略某周之前的课程</h3>
+      <button class="close-btn" onclick="closeIgnoreBeforeWeek()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="ignore-week-row">
+        <label for="ignoreBeforeWeekInput">忽略第</label>
+        <input type="number" id="ignoreBeforeWeekInput" min="1" max="30" step="1" value="1"
+               onkeydown="onIgnoreBeforeWeekKeydown(event)">
+        <span class="ignore-week-unit">周之前（不含该周）的课程</span>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeIgnoreBeforeWeek()">取消</button>
+      <button class="btn btn-primary" id="ignoreBeforeWeekConfirm" onclick="confirmIgnoreBeforeWeek()">忽略</button>
     </div>
   </div>
 </div>
@@ -2315,6 +2371,9 @@ const state = {
   isScheduling: false,
   studentNames: {},       // 学号 -> 姓名映射（缓存）
   ignoredCourses: {},     // { sid: Set of courseId } 被**手动**忽略的课程（唯一来源，见 §4.18）
+  // 「忽略某周之前的课程…」对话框里**用户上次确认过**的周次（只在内存，见 §7.3 / §4.18）；
+  // null = 还没确认过，打开对话框时按课表的「当前教学周」猜一个默认值。
+  ignoreBeforeWeek: null,
   maxShiftsPerWeek: 3,    // 每人每周最多班次数值（见 §4.8）
   maxShiftsEnabled: false, // 「限制每人每周班次」开关；false=不限制（默认）
   continuousShifts: false, // 连续排班偏好：true=尽量连班，false=尽量分散（见 §4.10）
@@ -2442,6 +2501,8 @@ function groupDaysBadge(group) {
 
 function loadIgnoredCourses() {
   state.ignoredCourses = {};
+  // 「忽略某周之前的课程…」的输入值同样只在内存里（§7.3）：每次回到「还没确认过」
+  state.ignoreBeforeWeek = null;
 }
 
 function saveIgnoredCourses() {}
@@ -5139,6 +5200,209 @@ function clearIgnoredCourses() {
   showToast('已清除该同学的全部忽略课程', 'info');
 }
 
+/**
+ * 统计当前全员已忽略的课程数与涉及同学数（只读，不修改任何状态）。
+ * 同时兼容 state.ignoredCourses（手动集合，含尚未加载课表的导入条目）与
+ * student.courses 中 course.ignored === true 的条目，并按 courseId 去重。
+ */
+function countAllIgnoredCourses() {
+  const perSid = new Map();
+  for (const sid in state.ignoredCourses) {
+    const set = state.ignoredCourses[sid];
+    if (set && set.size > 0) {
+      perSid.set(sid, new Set(set));
+    }
+  }
+  for (const student of state.students) {
+    if (!student.courses) continue;
+    for (const course of student.courses) {
+      if (!course.ignored) continue;
+      if (!perSid.has(student.sid)) perSid.set(student.sid, new Set());
+      perSid.get(student.sid).add(course.courseId);
+    }
+  }
+  let courses = 0;
+  for (const set of perSid.values()) courses += set.size;
+  return { students: perSid.size, courses };
+}
+
+/**
+ * 「编辑」菜单 → 清除所有忽略课程…：弹出确认框，确认后一键清除全部同学的所有手动忽略课程。
+ * 复用 #confirmModal（showConfirm），确保有明确的「取消 / 确认」按钮且遵循 §6.7 层叠规则。
+ */
+function clearAllIgnoredCourses() {
+  const { students, courses } = countAllIgnoredCourses();
+  const message = courses > 0
+    ? `确定要清除全部 ${students} 名同学的 ${courses} 门已忽略课程吗？清除后这些课程将重新参与排班冲突判断。此操作不可撤销。`
+    : '当前没有已忽略的课程，确认后不会产生任何更改。确定继续吗？';
+
+  showConfirm('清除所有忽略课程', message, () => {
+    const before = countAllIgnoredCourses();
+    state.ignoredCourses = {};
+    for (const student of state.students) {
+      if (!student.courses) continue;
+      for (const course of student.courses) {
+        course.ignored = false;
+      }
+    }
+    saveIgnoredCourses();
+
+    // 若课表弹窗开着，同步刷新当前同学的课表着色
+    const sid = state.currentCourseModalSid;
+    if (sid) {
+      const current = state.students.find(s => s.sid === sid);
+      if (current && current.courses) renderCourseGrid(current);
+    }
+
+    refreshView();
+    highlightAllConflicts();
+    updateButtons();
+
+    if (before.courses === 0) {
+      showToast('当前没有已忽略的课程', 'info');
+    } else {
+      showToast(`已清除全部 ${before.courses} 门忽略课程（涉及 ${before.students} 名同学）`, 'success');
+    }
+  });
+}
+
+// ============================================================
+//  「忽略某周之前的课程」：手动忽略的**批量入口**（仍属 §4.18 的手动来源）
+// ============================================================
+/*
+ * 用户要求：「编辑」菜单里给一个一键忽略「某周之前的课程」的入口，点开后输入周数，
+ * 把在这周之前（**不含该周**）就结课的课程一次性标记为忽略。
+ *
+ * 三条口径，改代码前务必守住：
+ *   1. **只忽略「整门课都在第 N 周之前」的课程**：课程只要有任意一周落在第 N 周或更晚，
+ *      说明它在第 N 周之后仍在占用时段，必须照常参与冲突判断 ——
+ *      所以判据是「最大周次 < N」，绝不能是「最小周次 < N」或「任意周次 < N」。
+ *   2. **第 N 周本身不忽略**（用户原话「不包括当前周」）：周次等于 N 的课程原样保留。
+ *   3. **写进去的仍然只是 state.ignoredCourses 这个手动集合**（§4.18 的唯一来源）：
+ *      这是一次性的手动批量操作，**不是**常驻的自动规则。别在这里新增任何
+ *      「按周次自动忽略」的字段或 parseCourses 分支，也不要让它随刷新课表反复套用。
+ *      操作完成后用户仍可在课表弹窗里逐门点回来。
+ */
+
+/** 「忽略第几周之前」的默认值与合法范围 */
+const IGNORE_BEFORE_WEEK_DEFAULT = 1;
+const IGNORE_BEFORE_WEEK_MAX = 30;
+
+/** 把输入框的值解析成合法周次；空 / 0 / 负数 / 非数字一律返回 null（不猜） */
+function parseIgnoreBeforeWeek(value) {
+  const n = Math.floor(Number(String(value === undefined || value === null ? '' : value).trim()));
+  if (!Number.isFinite(n) || n < 1) return null;
+  return Math.min(n, IGNORE_BEFORE_WEEK_MAX);
+}
+
+/** 某门课是否「在第 week 周之前就已全部结课」（第 week 周本身不算） */
+function isCourseBeforeWeek(course, week) {
+  if (!course || !Array.isArray(course.weeks) || course.weeks.length === 0) return false;
+  // 最大周次 < week ⇒ 整门课都在第 1~week-1 周内
+  return course.weeks.every(w => w < week);
+}
+
+/** 真正执行：把符合条件的课程加入手动忽略集合，返回「新忽略」的统计 */
+function ignoreCoursesBeforeWeek(week) {
+  let courses = 0;
+  const sids = new Set();
+  for (const student of state.students) {
+    if (!student.courses) continue;
+    for (const course of student.courses) {
+      if (course.ignored) continue;             // 已经忽略过的不重复计数
+      if (!isCourseBeforeWeek(course, week)) continue;
+      if (!state.ignoredCourses[student.sid]) {
+        state.ignoredCourses[student.sid] = new Set();
+      }
+      state.ignoredCourses[student.sid].add(course.courseId);
+      course.ignored = true;
+      courses++;
+      sids.add(student.sid);
+    }
+  }
+  if (courses > 0) saveIgnoredCourses();
+  return { students: sids.size, courses };
+}
+
+/** 「编辑」菜单 → 忽略某周之前的课程…：打开对话框 */
+function openIgnoreBeforeWeek() {
+  const input = document.getElementById('ignoreBeforeWeekInput');
+  if (input) {
+    // 用户上次确认过的周次优先；没确认过就用「当前教学周」做默认值
+    // （用户的原话是「不包括当前周」，所以默认值取当前周最贴近他的意图）。
+    input.value = String(state.ignoreBeforeWeek || guessIgnoreBeforeWeekDefault());
+  }
+  document.getElementById('ignoreBeforeWeekModal').classList.add('show');
+  if (input && input.focus) input.focus();
+  if (input && input.select) input.select();
+}
+
+/**
+ * 默认周次：优先用课表里带回来的「当前教学周」（nowWeek），没有就退回 1。
+ * 只读 student.nowWeek，不碰课程数据。
+ */
+function guessIgnoreBeforeWeekDefault() {
+  for (const s of state.students) {
+    const w = parseIgnoreBeforeWeek(s && s.nowWeek);
+    if (w && w > 1) return w;
+  }
+  return IGNORE_BEFORE_WEEK_DEFAULT;
+}
+
+function closeIgnoreBeforeWeek() {
+  document.getElementById('ignoreBeforeWeekModal').classList.remove('show');
+}
+
+/** 对话框内键盘：Enter 直接执行，Esc 只关本窗（stopPropagation 防冒到全局处理） */
+function onIgnoreBeforeWeekKeydown(event) {
+  if (!event || !event.key) return;
+  if (event.key === 'Enter') {
+    if (event.preventDefault) event.preventDefault();
+    confirmIgnoreBeforeWeek();
+    return;
+  }
+  if (event.key === 'Escape') {
+    if (event.stopPropagation) event.stopPropagation();
+    closeIgnoreBeforeWeek();
+  }
+}
+
+/** 对话框的「忽略」按钮：校验周数 → 批量写入手动忽略 → 刷新界面 */
+function confirmIgnoreBeforeWeek() {
+  const input = document.getElementById('ignoreBeforeWeekInput');
+  const week = parseIgnoreBeforeWeek(input ? input.value : '');
+
+  if (week === null) {
+    showToast('请输入 1 以上的整数周次', 'error');
+    return;
+  }
+  if (state.students.length === 0) {
+    showToast('还没有导入学号，先导入学号并获取课表', 'error');
+    return;
+  }
+
+  state.ignoreBeforeWeek = week;
+  const { students, courses } = ignoreCoursesBeforeWeek(week);
+  closeIgnoreBeforeWeek();
+
+  if (courses === 0) {
+    showToast(`第 ${week} 周之前没有可忽略的课程（已在课表弹窗里忽略的不会重复算）`, 'info');
+  } else {
+    showToast(`已忽略第 ${week} 周之前的 ${courses} 门课程（涉及 ${students} 名同学）`, 'success');
+  }
+
+  // 课表弹窗开着时同步刷新该同学的课表着色
+  const sid = state.currentCourseModalSid;
+  if (sid) {
+    const student = state.students.find(s => s.sid === sid);
+    if (student && student.courses) renderCourseGrid(student);
+  }
+
+  refreshView();
+  highlightAllConflicts();
+  updateButtons();
+}
+
 function highlightConflictsForStudent(sid) {
   // 清除现有冲突标记
   document.querySelectorAll('.shift-cell.conflict-warn').forEach(el => el.classList.remove('conflict-warn'));
@@ -6488,6 +6752,11 @@ document.addEventListener('keydown', (e) => {
       closeSidImport();
       return;
     }
+    // 「忽略某周之前的课程」对话框（只有输入框，误触丢不了多少信息）
+    if (document.getElementById('ignoreBeforeWeekModal').classList.contains('show')) {
+      closeIgnoreBeforeWeek();
+      return;
+    }
     // 导出设置对话框（原先是裸的 closeModal()，那个函数当时根本没定义，
     // 于是「没有任何弹窗时按 Esc」会抛 ReferenceError；现在补了定义并加上开关判断）
     if (document.getElementById('exportModal').classList.contains('show')) {
@@ -6554,6 +6823,11 @@ document.getElementById('confirmModal').addEventListener('click', (e) => {
 // 关闭导入学号弹窗（点击外部）
 document.getElementById('sidImportModal').addEventListener('click', (e) => {
   if (e.target === e.currentTarget) closeSidImport();
+});
+
+// 关闭「忽略某周之前的课程」弹窗（点击外部）
+document.getElementById('ignoreBeforeWeekModal').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) closeIgnoreBeforeWeek();
 });
 </script>
 </body>

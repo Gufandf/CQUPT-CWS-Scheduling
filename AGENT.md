@@ -139,6 +139,9 @@ API 端点：
 | `exportDutySchedule()` / `exportFreeSchedule()` / `exportData()` | 导出（前两者走 `joinNames()` 按所选分隔符拼接） |
 | `openExportDialog()` / `closeExportDialog()` / `confirmExportDialog()` / `syncExportDialog()` | 导出设置对话框的三个入口 + 界面同步，见 §4.17 |
 | `getExportSeparator()` / `exportSeparatorChar()` / `setExportSeparator()` / `joinNames()` / `loadExportSettings()` | 名字分隔符（`、` 或换行符）的读写与拼接，见 §4.17 |
+| `openIgnoreBeforeWeek()` / `closeIgnoreBeforeWeek()` / `confirmIgnoreBeforeWeek()` / `parseIgnoreBeforeWeek()` / `guessIgnoreBeforeWeekDefault()` | 「编辑」菜单 →「忽略某周之前的课程…」弹窗的开关与周次解析，见 §4.18.1 |
+| `isCourseBeforeWeek()` / `ignoreCoursesBeforeWeek()` | 批量手动忽略的判据（最大周次 < N）/ 真正写入，见 §4.18.1 |
+| `countAllIgnoredCourses()` / `clearAllIgnoredCourses()` | 统计全员忽略课程数 / 「编辑」菜单 →「清除所有忽略课程…」一键清空全员忽略（经 `showConfirm` 确认），见 §4.18.1 |
 | `buildPersonSheet()` | 「人员表」工作表（按人聚合班次，随值班表导出），见 §4.11 |
 | `handleImportFile()` / `handleTemplateFileImport()` / `applyImportedTemplate()` | 导入数据 / 导入模板文件（后者**立即生效并自动打开模板编辑器**，见 §4.12） |
 | `MENU_IDS` / `openMenuId` / `setMenuOpen()` / `toggleMenu()` / `menuRun()` | 顶部菜单栏的一级菜单清单、展开状态与开合逻辑，见 §4.12 |
@@ -499,7 +502,7 @@ API 端点：
 | 一级菜单 | 二级菜单项（顺序即 DOM 顺序） |
 | --- | --- |
 | **文件** | 导入学号…（`menuRun(openSidImport)`）、导入数据…、导入模板…、导出值班表、导出空课表、导出数据、导出值班模板、重置排班…（`menuRun(resetSchedule)`）、清空学号与排班… |
-| **编辑** | **编辑值班模板…**（`menuRun(openTemplateEditor)`）、**限制每人每周班次**（开关 + 数值框）、**连续排班**（开关） |
+| **编辑** | **编辑值班模板…**（`menuRun(openTemplateEditor)`）、**忽略某周之前的课程…**（`menuRun(openIgnoreBeforeWeek)`，见 §4.18.1）、**清除所有忽略课程…**（`menuRun(clearAllIgnoredCourses)`，经 `#confirmModal` 确认，见 §4.18.1）、**限制每人每周班次**（开关 + 数值框）、**连续排班**（开关） |
 | **个性化** | 深夜模式 / 日间模式 / 跟随系统（当前项打勾） |
 | **关于** | 使用指南 / 软件信息 |
 
@@ -544,7 +547,8 @@ API 端点：
    如果点一下遮罩就关窗，用户刚改的整套模板会**无声作废**。
    关闭入口**只有三个**：右上角 ×、底部「取消」、Esc。
    `index.html` 文件末尾因此**刻意没有** `document.getElementById('templateModal').addEventListener('click', ...)`
-   这类代码（其它弹窗如 `#sidImportModal`、`#courseModal`、`#guideModal`、`#confirmModal`、`#aboutModal`、`#exportModal` 都有）。
+   这类代码（其它弹窗如 `#sidImportModal`、`#courseModal`、`#guideModal`、`#confirmModal`、`#aboutModal`、
+   `#ignoreBeforeWeekModal`、`#exportModal` 都有）。
    **不要为了「统一」把 click-outside 加回来**，也不要再在注释里写「关闭弹窗点击外部」把它带出来。
 
 > **隐藏兼容控件**：`#btnExportDuty`、`#btnExportFree`、`#btnMenuImportStudents`、
@@ -865,6 +869,59 @@ if (state.ignoredCourses[student.sid]) state.ignoredCourses[student.sid].clear()
 恢复 `clear()` 会红 2 条；把「重新排班」按钮加回去会红 1 条 + §L28 红 3 条；
 让 `exportData()` 退回旧口径会红 2 条。）
 
+#### 4.18.1 「忽略某周之前的课程…」是手动忽略的**批量入口**（不是自动规则）
+
+「编辑」菜单里的「忽略某周之前的课程…」（`#menuIgnoreBeforeWeek`）点开弹 `#ignoreBeforeWeekModal`：
+用户填周数 N → 点「忽略」→ 把**在第 N 周之前就已全部结课**的课程一次性加入手动忽略集合。
+用户原话：「输入周数，然后忽略在这周之前的课程，**不包括当前周**」。
+
+三条口径（改代码前务必守住，全部落在 `isCourseBeforeWeek()` 这一个判据上）：
+
+1. **判据是「最大周次 < N」**，即 `course.weeks.every(w => w < N)`。
+   只要某门课**有任意一周**落在第 N 周或更晚，它就照常参与冲突判断 ——
+   **绝不能**改成「最小周次 < N」或「任意周次 < N」，那会把仍在上的课误标成已结课。
+   周次为空（`weeks` 不是数组或空数组）一律**不忽略**（无法判断就不猜）。
+2. **第 N 周本身不忽略**（「不包括该周」）：只有第 N 周一门课就不动它。
+   因此填 1 是空操作（第 1 周之前没有更早的周次）。
+3. **它写入的仍然只是 `state.ignoredCourses`**（§4.18 的唯一来源），
+   是一次性的手动批量操作，**不是**常驻规则：不要新增 `ignoreCourseKeywords` 之类的
+   `CONFIG` 字段，也不要在 `parseCourses()` 里加任何按周次自动忽略的分支
+   （§51 有一条断言专门扫这两个词是否重现）。
+
+实现要点：
+
+- `ignoreCoursesBeforeWeek(N)` 跳过 `course.ignored === true` 的课，所以**重复执行不会重复计数**（幂等，
+  统计返回 `{students, courses}`）。弹窗内不展示预览/规则说明段落（已按用户要求删除）。
+- `parseIgnoreBeforeWeek()` 是周次解析的唯一口径：空 / `0` / 负数 / 非数字 → `null`（**不猜**），
+  超过 `IGNORE_BEFORE_WEEK_MAX`（30）夹到上限。校验失败时**不关窗**，让用户直接改。
+- 对话框默认值：用户上次确认过的周次（`state.ignoreBeforeWeek`，只在内存，见 §7.3）优先，
+  否则用 `guessIgnoreBeforeWeekDefault()` 取课表的「当前教学周」（`student.nowWeek`），
+  再退到 1 —— 取当前周最贴近「不包括当前周」的意图。
+- 执行后与逐门手动忽略走同一套收尾：`saveIgnoredCourses()`（空实现）+ 若课表弹窗开着就
+  `renderCourseGrid()` + `refreshView()` + `highlightAllConflicts()` + `updateButtons()`。
+  因此「清除忽略」照样能把它一起撤销（测试 §52 有断言）。
+- 弹窗 `#ignoreBeforeWeekModal` 排在 `#confirmModal` **之后**、`#templateModal` **之前**（§6.7 的
+  层叠前提不变），有自己的 Esc 分支与 click-outside 关闭；输入框内 Enter 直接执行、
+  Esc 只关本窗（`stopPropagation()`，否则会冒到全局 Esc 把底下弹窗也关掉）。
+
+菜单项**走 `menuRun()`**（它弹窗，按 §4.12 第 1 条必须先收菜单再执行），与两个开关不同。
+
+测试见 `.selftest/test-integration.js` §52：菜单项在「编辑」面板内且接线、弹窗 DOM 顺序、
+无多余提示文案、`isCourseBeforeWeek` 的四种边界（全部早于 / 跨过 / 只有第 N 周 / 周次为空）、
+幂等、周次解析的非法值、对话框的打开 / 非法值不关窗 / 执行后关闭、
+「清除忽略」可撤销批量标记、以及仍不写 localStorage。
+
+同属「编辑」菜单的**「清除所有忽略课程…」**（`#menuClearAllIgnored`，`menuRun(clearAllIgnoredCourses)`）
+用于一键清空**全部同学**的手动忽略：
+- 复用 `#confirmModal`（`showConfirm()`），提供明确的「取消 / 确认」按钮，不新增弹窗 DOM，
+  §6.7 的层叠前提完全不变；
+- `countAllIgnoredCourses()` 只读统计涉及同学数与课程数（按 `courseId` 去重，同时覆盖
+  `state.ignoredCourses` 与 `student.courses` 中 `ignored === true` 的条目），并在确认框中展示；
+  没有已忽略课程时同样弹出确认框并如实告知；
+- 确认后将 `state.ignoredCourses` 置空、把所有已加载课表的 `course.ignored` 置 `false`，
+  并同步刷新（若开着）当前课表弹窗、`refreshView()`、`highlightAllConflicts()`、`updateButtons()`，
+  **不影响已有排班、位置锁与学生锁**。测试见 `.selftest/test-integration.js` §53。
+
 ---
 
 ## 5. 测试
@@ -884,7 +941,9 @@ test-integration.js     排班、剪枝、渲染、导出、导入往返、每�
                                 学生锁（§47，锁「人」——自动排班不添加也不修改，见 §4.9.1）、
                                 「编辑」菜单（§48，见 §4.12）、
                                 导入模板文件立即生效并自动开编辑器（§49，见 §4.12）、
-                                手动忽略课程（§51，无自动忽略 + 刷新不清空忽略，见 §4.18）
+                                手动忽略课程（§51，无自动忽略 + 刷新不清空忽略，见 §4.18）、
+                                「忽略某周之前的课程…」批量入口（§52，见 §4.18.1）、
+                                「清除所有忽略课程…」一键全员清除与确认框（§53，见 §4.18.1）
 test-layout.js          排班日分组（预设/自定义、模式往返、动态渲染与导出、未排班时的表格、
                                 分组只排单周/双周）、学号列表入场动画（只播一次 + 逐条错峰 + 就地更新，
                                 §L25b，见 §4.13）、学号列表搜索（§L25c，纯视图过滤，见 §4.15）、
@@ -1046,10 +1105,10 @@ git check-ignore -v .selftest/test-new.js   # 无输出 = 不会被忽略
 
 ### 6.7 弹窗层叠：确认框必须被单独抬高（曾导致班次删不掉）
 
-`index.html` 里 **7 个** `.modal-overlay`
+`index.html` 里 **8 个** `.modal-overlay`
 （DOM 顺序：`exportModal`（**导出设置对话框**，见 §4.17） → `courseModal` → `confirmModal` → **`sidImportModal`** → `guideModal`
-→ `aboutModal` → `templateModal`）
-**都是 `<body>` 的直接子元素**，其中除 `#confirmModal` 外的 6 个共用同一条规则 `z-index: 9998`
+→ `aboutModal` → **`ignoreBeforeWeekModal`**（「忽略某周之前的课程…」，见 §4.18.1） → `templateModal`）
+**都是 `<body>` 的直接子元素**，其中除 `#confirmModal` 外的 7 个共用同一条规则 `z-index: 9998`
 （`#confirmModal` 被单独抬到 9999，见下）。
 此时层叠顺序**由 DOM 顺序决定**：后出现的元素盖住先出现的。
 
@@ -1059,6 +1118,10 @@ git check-ignore -v .selftest/test-new.js   # 无输出 = 不会被忽略
 > 新增的 `#aboutModal`（「关于 → 软件信息」，见 §4.12）同样**必须排在 `#confirmModal` 之后**，
 > 这样它既不会插进确认框与模板窗之间，也不影响下面这条「确认框 DOM 在前」的前提。
 > §45 有一条静态断言锁住 `#aboutModal` 的相对顺序。
+> 新增的 `#ignoreBeforeWeekModal`（「编辑」菜单 → 忽略某周之前的课程…，见 §4.18.1）同理，
+> 现排在 `#aboutModal` 之后、`#templateModal` 之前；它自己不弹确认框，
+> 只要**保持在 `#confirmModal` 之后、`#templateModal` 之前**就不会踩上面那条前提。
+> §52 有两条静态断言锁住它的相对顺序。
 
 **前提仍然成立（已核对当前 DOM 顺序：`confirmModal` 排在 `templateModal` 之前）**：于是
 「在值班模板里点删除班次」弹出的确认框会被模板窗口整个盖住 —— 表现是**用户点了删除没反应、
