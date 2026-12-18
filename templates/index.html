@@ -1181,6 +1181,47 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
   :root:not([data-theme="light"]) .cg-course-block.color-7 { border-left-color:#A8A29E; background:#2D2822; }
 }
 
+/* ── 考试安排（课表弹窗内） ───────────────── */
+.exam-section {
+  margin-top: 16px; padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.exam-section-head {
+  display: flex; align-items: baseline; gap: 8px;
+  margin-bottom: 8px; flex-wrap: wrap;
+}
+.exam-section-head h4 { font-size: 13px; font-weight: 700; color: var(--text); }
+.exam-section-head .exam-semester { font-size: 11px; color: var(--text-muted); }
+.exam-section-head .exam-count { margin-left: auto; font-size: 11px; color: var(--text-muted); }
+.exam-table-wrap {
+  overflow-x: auto; border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.exam-table { width: 100%; border-collapse: collapse; font-size: 11.5px; min-width: 640px; }
+.exam-table th, .exam-table td {
+  padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.exam-table th {
+  background: var(--bg-subtle); color: var(--text-secondary);
+  font-weight: 600; font-size: 11px;
+}
+.exam-table tr:last-child td { border-bottom: none; }
+.exam-table td.exam-course { white-space: normal; min-width: 120px; font-weight: 600; color: var(--text); }
+.exam-table .exam-tag {
+  display: inline-block; padding: 1px 6px; border-radius: 999px;
+  font-size: 10px; font-weight: 700;
+  background: var(--primary-light); color: var(--primary);
+}
+.exam-table .exam-tag.makeup { background: var(--warning-light); color: var(--warning); }
+.exam-table .exam-tag.final { background: var(--danger-light); color: var(--danger); }
+.exam-table .exam-elig-warn { color: var(--warning); font-weight: 600; }
+.exam-empty {
+  padding: 12px; text-align: center; font-size: 11.5px;
+  color: var(--text-muted); border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+
 /* ── Schedule sections (工作日 / 周末) ───── */
 .schedule-grid .section-row {
   grid-column: 1 / -1;
@@ -1708,7 +1749,7 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
       <h3 id="courseModalTitle">课表预览</h3>
       <div style="display:flex;align-items:center;gap:12px;">
         <span style="font-size:12px;color:var(--text-secondary);" id="courseModalWeek"></span>
-        <button class="btn btn-outline btn-sm" onclick="refreshSingleCourse()" title="重新获取该同学的课表">刷新</button>
+        <button class="btn btn-outline btn-sm" onclick="refreshSingleCourse()" title="重新获取该同学的课表与考试安排">刷新</button>
         <button class="btn btn-outline btn-sm" onclick="clearIgnoredCourses()" title="清除该同学的全部忽略课程">清除忽略</button>
         <button class="close-btn" onclick="closeCourseModal()">×</button>
       </div>
@@ -1720,6 +1761,14 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
       <div style="margin-top:12px;font-size:11px;color:var(--text-secondary);text-align:center;">
         点击课程块可<strong>忽略</strong>该课程（排班时不考虑该时段冲突）；
         忽略<strong>只由手动点击决定</strong>，程序不会自动忽略任何课程。
+      </div>
+      <div class="exam-section" id="examSection">
+        <div class="exam-section-head">
+          <h4>考试安排</h4>
+          <span class="exam-semester" id="examSemester"></span>
+          <span class="exam-count" id="examCount"></span>
+        </div>
+        <div id="examList"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -2359,7 +2408,7 @@ const EXPORT_SEP_DEFAULT = '、';
 const EXPORT_SEP_NEWLINE = 'newline';
 
 const state = {
-  students: [],           // [{sid, name, status, courses, rawCourses, nowWeek}]
+  students: [],           // [{sid, name, status, courses, rawCourses, nowWeek, exams, examSemester}]
   currentWeek: 'odd',     // 'odd' | 'even'
   currentView: 'duty',    // 'duty' | 'free'
   assignments: {
@@ -2765,7 +2814,7 @@ function loadStudents() {
   const existingSids = new Set(state.students.map(s => s.sid));
   for (const sid of sids) {
     if (!existingSids.has(sid)) {
-      state.students.push({ sid, name: `同学${sid.slice(-4)}`, status: 'pending', courses: null });
+      state.students.push({ sid, name: `同学${sid.slice(-4)}`, status: 'pending', courses: null, exams: [], examSemester: '' });
       existingSids.add(sid);
     }
   }
@@ -3108,6 +3157,9 @@ async function refreshCourses() {
       s.status = 'pending';
       s.courses = null;
       s.rawCourses = null;
+      s.exams = [];
+      s.examSemester = '';
+      s.examsError = '';
     }
     await fetchAllSchedules();
   }
@@ -3168,6 +3220,9 @@ async function fetchAllSchedules() {
           student.nowWeek = data.nowWeek || 0;
           student.courses = parseCourses(data.courses, student.sid);
           student.rawCourses = data.courses;
+          student.exams = Array.isArray(data.exams) ? data.exams : [];
+          student.examSemester = data.examSemester || '';
+          student.examsError = data.examsError || '';
           student.status = 'ready';
           // 注意：**不要**清空 state.ignoredCourses[student.sid]。
           // 课程忽略只由用户手动标记，刷新课表后这些标记必须保留（parseCourses 会按
@@ -4979,6 +5034,9 @@ function showStudentCourse(sid) {
         student.nowWeek = data.nowWeek || 0;
         student.courses = parseCourses(data.courses, student.sid);
         student.rawCourses = data.courses;
+        student.exams = Array.isArray(data.exams) ? data.exams : [];
+        student.examSemester = data.examSemester || '';
+        student.examsError = data.examsError || '';
         student.status = 'ready';
         // 手动忽略标记保留（不 clear），parseCourses 已按 courseId 重新套用，见 §4.18
         saveIgnoredCourses();
@@ -5004,6 +5062,7 @@ function showStudentCourse(sid) {
   document.getElementById('courseModalWeek').textContent = student.nowWeek ? `当前第${student.nowWeek}周` : '';
 
   renderCourseGrid(student);
+  renderExamList(student);
   document.getElementById('courseModal').classList.add('show');
 }
 
@@ -5037,6 +5096,9 @@ async function refreshSingleCourse() {
       student.nowWeek = data.nowWeek || 0;
       student.courses = parseCourses(data.courses, sid);
       student.rawCourses = data.courses;
+      student.exams = Array.isArray(data.exams) ? data.exams : [];
+      student.examSemester = data.examSemester || '';
+      student.examsError = data.examsError || '';
       student.status = 'ready';
       // 手动忽略标记保留（不 clear），parseCourses 已按 courseId 重新套用，见 §4.18
       saveIgnoredCourses();
@@ -5044,6 +5106,7 @@ async function refreshSingleCourse() {
       document.getElementById('courseModalTitle').textContent = `${student.name} (${sid}) - 课表`;
       document.getElementById('courseModalWeek').textContent = student.nowWeek ? `当前第${student.nowWeek}周` : '';
       renderCourseGrid(student);
+      renderExamList(student);
       renderStudentList();
       updateButtons();
       showToast('课表已刷新', 'success');
@@ -5126,6 +5189,62 @@ function renderCourseGrid(student) {
   }
 
   grid.innerHTML = html;
+}
+
+function renderExamList(student) {
+  const listEl = document.getElementById('examList');
+  const semEl = document.getElementById('examSemester');
+  const countEl = document.getElementById('examCount');
+  if (!listEl) return;
+
+  const exams = Array.isArray(student.exams) ? student.exams : [];
+  semEl.textContent = student.examSemester || '';
+
+  if (!exams.length) {
+    countEl.textContent = '';
+    const msg = student.examsError
+      ? `考试安排获取失败：${student.examsError}`
+      : '暂无考试安排（教务在线只提供当前学期的考试安排）';
+    listEl.innerHTML = `<div class="exam-empty">${escapeHtml(msg)}</div>`;
+    return;
+  }
+
+  const sorted = [...exams].sort((a, b) =>
+    (a.week || 0) - (b.week || 0) ||
+    (a.weekday || 0) - (b.weekday || 0) ||
+    String(a.time || '').localeCompare(String(b.time || ''))
+  );
+  countEl.textContent = `共 ${sorted.length} 场`;
+
+  const rows = sorted.map(e => {
+    const dayIdx = (e.weekday || 0) - 1;
+    const dayText = (dayIdx >= 0 && dayIdx < 7)
+      ? CONFIG.dayNames[dayIdx]
+      : (e.weekday ? `星期${e.weekday}` : '—');
+    const weekText = e.weekRaw || (e.week ? `${e.week}周` : '—');
+    const timeText = [e.period, e.time].filter(Boolean).join(' ') || e.timeRaw || '—';
+    const typeText = e.examType || '—';
+    const tagCls = typeText.includes('期末')
+      ? ' final'
+      : (typeText.includes('半期') || typeText.includes('期中') ? ' makeup' : '');
+    const elig = e.eligibility || '';
+    const eligCls = (elig && !elig.includes('有资格')) ? ' class="exam-elig-warn"' : '';
+    return `<tr>
+      <td>${escapeHtml(weekText)}</td>
+      <td>${escapeHtml(dayText)}</td>
+      <td>${escapeHtml(timeText)}</td>
+      <td class="exam-course">${escapeHtml(e.course || '')}</td>
+      <td><span class="exam-tag${tagCls}">${escapeHtml(typeText)}</span></td>
+      <td>${escapeHtml(e.location || '—')}</td>
+      <td>${escapeHtml(e.seat || '—')}</td>
+      <td${eligCls}>${escapeHtml(elig || '—')}</td>
+    </tr>`;
+  }).join('');
+
+  listEl.innerHTML = `<div class="exam-table-wrap"><table class="exam-table">
+    <thead><tr><th>周次</th><th>星期</th><th>时间</th><th>课程</th><th>类型</th><th>地点</th><th>座位</th><th>资格</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
 }
 
 // ============================================================
@@ -5695,7 +5814,9 @@ function exportData() {
         sid: s.sid,
         name: s.name,
         rawCourses: s.rawCourses || null,
-        ignoredCourses: allIgnored
+        ignoredCourses: allIgnored,
+        exams: s.exams || null,
+        examSemester: s.examSemester || ''
       };
     }),
     assignments: state.assignments,
@@ -5741,7 +5862,10 @@ function handleImportFile(event) {
           name: s.name || `同学${s.sid.slice(-4)}`,
           status: 'pending',
           courses: null,
-          rawCourses: null
+          rawCourses: null,
+          exams: Array.isArray(s.exams) ? s.exams : [],
+          examSemester: s.examSemester || '',
+          examsError: ''
         };
         // 恢复课表数据（ignoreCourseId 由 state.ignoredCourses 提供，parseCourses 会套用）
         if (s.rawCourses && s.rawCourses.length > 0) {

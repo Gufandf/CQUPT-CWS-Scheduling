@@ -2742,6 +2742,35 @@ Promise.resolve(run).then(() => {
       // 53h. 仍然不写 localStorage（§7.3）
       eq(JSON.stringify(g('localStorage._dump()')), '{}', '清除全部忽略不写入 localStorage');
 
+      // ── 54. 考试安排：随课表一起展示 ──
+      section('54. 考试安排渲染与导入导出');
+      g(`state.students = [{ sid:'2025210001', name:'刘婕', status:'ready', courses:[], rawCourses:[], exams:[
+          {week:18, weekday:1, period:'第7-8节', time:'16:10-18:10', course:'随机数学', examType:'期末', location:'3104', seat:'7', eligibility:'待定'},
+          {week:9, weekday:6, period:'第3-4节', time:'10:10-12:10', course:'<b>A&B</b>', examType:'半期', location:'3502', seat:'19', eligibility:''}
+        ], examSemester:'2026-2027学年1学期' }];`);
+      g(`renderExamList(state.students[0])`);
+      const examHtml = el('examList').innerHTML;
+      ok(examHtml.includes('随机数学') && examHtml.includes('3502'), '考试课程与地点被渲染');
+      eq(el('examSemester').textContent, '2026-2027学年1学期', '学期显示在弹窗内');
+      ok(examHtml.indexOf('第3-4节') < examHtml.indexOf('第7-8节'), '考试按周次/星期/时间排序');
+      ok(examHtml.includes('&lt;b&gt;A&amp;B&lt;/b&gt;'), '考试字段经过 HTML 转义');
+      eq(el('examCount').textContent, '共 2 场', '显示考试场次数量');
+      g(`renderExamList({ exams: [], examSemester: '' })`);
+      ok(el('examList').innerHTML.includes('暂无考试安排'), '无考试时给出空状态提示');
+      g(`renderExamList({ exams: [], examsError: '考试安排请求超时' })`);
+      ok(el('examList').innerHTML.includes('考试安排请求超时'), '获取失败时展示错误原因');
+
+      // 导出 JSON 需带上考试安排
+      g(`state.students = [{ sid:'2025210001', name:'刘婕', status:'ready', courses:[], rawCourses:[],
+           exams:[{week:9,weekday:6,course:'随机数学'}], examSemester:'2026-2027学年1学期' }];`);
+      g(`globalThis.__oldCreate = URL.createObjectURL;
+         URL.createObjectURL = (b) => { globalThis.__blob = b; return 'blob:x'; };
+         exportData();`);
+      const exportedStudent = JSON.parse(g('String(__blob.parts[0])')).students[0];
+      eq(exportedStudent.exams.length, 1, '导出的 JSON 含考试安排');
+      eq(exportedStudent.examSemester, '2026-2027学年1学期', '导出的 JSON 含考试学期');
+      g('URL.createObjectURL = globalThis.__oldCreate;');
+
       summary();
     });
   });
