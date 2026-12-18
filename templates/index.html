@@ -1221,6 +1221,17 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
   color: var(--text-muted); border: 1px dashed var(--border);
   border-radius: var(--radius-sm);
 }
+.exam-table tr.exam-ignored td { opacity: .45; text-decoration: line-through; }
+.exam-table tr.exam-ignored td:last-child { opacity: 1; text-decoration: none; }
+.exam-ignore-btn {
+  display: inline-block; padding: 1px 8px; border-radius: 999px; cursor: pointer;
+  font-size: 10px; font-weight: 700; border: 1px solid var(--border);
+  color: var(--text-secondary); background: var(--bg);
+  user-select: none; transition: all var(--transition);
+}
+.exam-ignore-btn:hover { border-color: var(--danger); color: var(--danger); }
+.exam-ignore-btn.ignored { border-color: var(--border-strong); color: var(--text-secondary); }
+.exam-hint { margin-top: 6px; font-size: 10.5px; color: var(--text-secondary); text-align: center; }
 
 /* ── Schedule sections (工作日 / 周末) ───── */
 .schedule-grid .section-row {
@@ -1861,7 +1872,9 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .9; }
           两种锁定都会随「导出/导入数据」一起保存。</p>
         <p><strong>6. 课表管理</strong>：点击学生姓名查看课表，<strong>点击课表里的课程块即可忽略该课程</strong>
           （排班时不再把该时段当作冲突），再点一次取消。忽略<strong>只有手动这一种来源</strong>——
-          程序不会按课程名自动忽略任何课程；弹窗顶部的「清除忽略」可一次取消该同学的全部忽略。<br>
+          程序不会按课程名自动忽略任何课程；弹窗顶部的「清除忽略」可一次取消该同学的全部忽略（含考试）。<br>
+          课表弹窗下方的<strong>考试安排</strong>与课程一样参与排班冲突判断（考试时段无法排班），
+          每场考试右侧有「忽略」按钮可单独忽略，同样受「清除忽略」和「清除所有忽略课程…」统一控制。<br>
           要批量处理，用顶部<b>「编辑」菜单 →「忽略某周之前的课程…」</b>：在弹出的窗口里填入周数 N，
           点「忽略」后，<strong>在第 N 周之前就已全部结课</strong>的课程会被一次性标记为忽略
           （<strong>第 N 周本身不忽略</strong>；只要某门课有任意一周落在第 N 周或更晚，它就照常参与冲突判断）。
@@ -3223,6 +3236,7 @@ async function fetchAllSchedules() {
           student.exams = Array.isArray(data.exams) ? data.exams : [];
           student.examSemester = data.examSemester || '';
           student.examsError = data.examsError || '';
+          applyExamIgnores(student);
           student.status = 'ready';
           // 注意：**不要**清空 state.ignoredCourses[student.sid]。
           // 课程忽略只由用户手动标记，刷新课表后这些标记必须保留（parseCourses 会按
@@ -3306,17 +3320,18 @@ function parseCourses(data, sid) {
 // ============================================================
 //  冲突检测
 // ============================================================
-function hasConflict(courses, weekday, shiftConflictPeriods, weekType) {
+function hasConflict(courses, weekday, shiftConflictPeriods, weekType, exams) {
   // weekday: 1-7 (周一至周日)
   // shiftConflictPeriods: 该值班时段冲突的节次数组, e.g. [3,4]
   // weekType: 'odd' | 'even'
+  // exams: 可选；该学生的考试安排（同样参与冲突判断，可被忽略）
 
   // 如果该班次没有任何冲突节次（如午休班），则永远不冲突
   if (!shiftConflictPeriods || shiftConflictPeriods.length === 0) {
     return false;
   }
 
-  for (const course of courses) {
+  for (const course of courses || []) {
     // 跳过被忽略的课程
     if (course.ignored) continue;
 
@@ -3339,13 +3354,28 @@ function hasConflict(courses, weekday, shiftConflictPeriods, weekType) {
     }
   }
 
+  // 考试冲突：与课程同样的口径（忽略的不算、只按单双周归类）。
+  for (const exam of (exams || [])) {
+    if (exam.ignored) continue;
+    if ((Number(exam.weekday) || 0) !== weekday) continue;
+    const w = Number(exam.week) || 0;
+    if (w) {
+      if (weekType === 'odd' && w % 2 === 0) continue;
+      if (weekType === 'even' && w % 2 === 1) continue;
+    }
+    const periods = exam.periods || parseExamPeriods(exam);
+    for (const sp of shiftConflictPeriods) {
+      if (periods.includes(sp)) return true;
+    }
+  }
+
   return false;
 }
 
-function getAvailableShifts(courses, dayIdx, weekType) {
+function getAvailableShifts(courses, dayIdx, weekType, exams) {
   return getShiftsForDay(dayIdx).filter(shift => {
     if (!shiftAppliesToWeek(shift, weekType)) return false;
-    return !hasConflict(courses, dayIdx + 1, shift.conflictPeriods, weekType);
+    return !hasConflict(courses, dayIdx + 1, shift.conflictPeriods, weekType, exams);
   });
 }
 
@@ -3972,7 +4002,7 @@ function totalLoadOf(assignments, sid) {
 function canTakeShift(student, weekType, dayIdx, shift) {
   if (!student) return false;
   if (!student.courses) return false;
-  return !hasConflict(student.courses, dayIdx + 1, shift.conflictPeriods, weekType);
+  return !hasConflict(student.courses, dayIdx + 1, shift.conflictPeriods, weekType, student.exams);
 }
 
 /**
@@ -4678,7 +4708,7 @@ function renderFreeSchedule() {
     const weekday = d + 1;
     const freeStudents = readyStudents.filter(s => {
       if (!s.courses) return true;
-      return !hasConflict(s.courses, weekday, shift.conflictPeriods, wt);
+      return !hasConflict(s.courses, weekday, shift.conflictPeriods, wt, s.exams);
     });
     const names = freeStudents.map(s => escapeHtml(s.name)).join('、');
     const cls = `grp-${groupPaletteIndex(group.key)}`;
@@ -4798,7 +4828,7 @@ function markAvailableCells(sid) {
     const info = resolveShift(key);
     if (!info) return;
     const { dayIdx, shift } = info;
-    const conflict = hasConflict(student.courses, dayIdx + 1, shift.conflictPeriods, weekType);
+    const conflict = hasConflict(student.courses, dayIdx + 1, shift.conflictPeriods, weekType, student.exams);
     cell.classList.add(conflict ? 'drop-conflict' : 'drop-available');
   });
 }
@@ -4892,7 +4922,7 @@ function onDrop(e) {
     const weekday = dayIdx + 1;
     const conflictPeriods = shift.conflictPeriods;
 
-    if (hasConflict(student.courses, weekday, conflictPeriods, weekType)) {
+    if (hasConflict(student.courses, weekday, conflictPeriods, weekType, student.exams)) {
       const conflictDetail = getConflictCourses(student, weekday, conflictPeriods, weekType);
       const conflictMsg = conflictDetail.length > 0
         ? `课程冲突：${conflictDetail.map(c => `${c.name}(第${c.beginPeriod}-${c.endPeriod}节 ${c.rawWeek})`).join('；')}`
@@ -4944,7 +4974,7 @@ function getConflictDetail(sid, shiftKey) {
 
 function getConflictCourses(student, weekday, conflictPeriods, weekType) {
   const conflicting = [];
-  for (const course of student.courses) {
+  for (const course of (student.courses || [])) {
     if (course.ignored) continue;
     if (course.weekday !== weekday) continue;
     if (weekType === 'odd' && !course.hasOdd) continue;
@@ -4958,6 +4988,25 @@ function getConflictCourses(student, weekday, conflictPeriods, weekType) {
         conflicting.push(course);
         break;
       }
+    }
+  }
+  for (const exam of (student.exams || [])) {
+    if (exam.ignored) continue;
+    if ((Number(exam.weekday) || 0) !== weekday) continue;
+    const w = Number(exam.week) || 0;
+    if (w) {
+      if (weekType === 'odd' && w % 2 === 0) continue;
+      if (weekType === 'even' && w % 2 === 1) continue;
+    }
+    const periods = exam.periods || parseExamPeriods(exam);
+    if (periods.some(p => conflictPeriods.includes(p))) {
+      conflicting.push({
+        name: '考试:' + (exam.course || '未知考试'),
+        beginPeriod: periods.length ? Math.min(...periods) : 0,
+        endPeriod: periods.length ? Math.max(...periods) : 0,
+        rawWeek: exam.weekRaw || (exam.week ? `${exam.week}周` : ''),
+        isExam: true
+      });
     }
   }
   return conflicting;
@@ -5037,6 +5086,7 @@ function showStudentCourse(sid) {
         student.exams = Array.isArray(data.exams) ? data.exams : [];
         student.examSemester = data.examSemester || '';
         student.examsError = data.examsError || '';
+        applyExamIgnores(student);
         student.status = 'ready';
         // 手动忽略标记保留（不 clear），parseCourses 已按 courseId 重新套用，见 §4.18
         saveIgnoredCourses();
@@ -5099,6 +5149,7 @@ async function refreshSingleCourse() {
       student.exams = Array.isArray(data.exams) ? data.exams : [];
       student.examSemester = data.examSemester || '';
       student.examsError = data.examsError || '';
+      applyExamIgnores(student);
       student.status = 'ready';
       // 手动忽略标记保留（不 clear），parseCourses 已按 courseId 重新套用，见 §4.18
       saveIgnoredCourses();
@@ -5191,6 +5242,44 @@ function renderCourseGrid(student) {
   grid.innerHTML = html;
 }
 
+/** 考试的稳定忽略标识（导出/导入后仍可对上；前缀与课程 ID 区分） */
+function examIdOf(exam) {
+  return 'exam:' + [
+    exam.courseNum || exam.course || '',
+    exam.week || '',
+    exam.weekday || '',
+    exam.period || exam.timeRaw || exam.time || ''
+  ].join('|');
+}
+
+/** 把考试时间解析成冲突节次数组（优先「第X-Y节」，退回按钟点推导） */
+function parseExamPeriods(exam) {
+  const p = String((exam && exam.period) || '');
+  const m = p.match(/第\s*(\d+)\s*(?:[-–—~至]\s*(\d+)\s*)?节/);
+  if (m) {
+    const start = parseInt(m[1], 10);
+    const end = m[2] ? parseInt(m[2], 10) : start;
+    const out = [];
+    for (let i = start; i <= end; i++) out.push(i);
+    return out;
+  }
+  const t = String((exam && (exam.time || exam.timeRaw)) || '');
+  const tm = t.match(/(\d{1,2}:\d{2})\s*[-–—~至]\s*(\d{1,2}:\d{2})/);
+  if (tm) return deriveConflictPeriods(tm[1], tm[2]);
+  return [];
+}
+
+/** 给考试对象补上 examId / periods，并按手动忽略集合套用 ignored 标记 */
+function applyExamIgnores(student) {
+  if (!student || !Array.isArray(student.exams)) return;
+  const set = state.ignoredCourses[student.sid];
+  for (const exam of student.exams) {
+    exam.examId = examIdOf(exam);
+    exam.periods = parseExamPeriods(exam);
+    exam.ignored = !!(set && set.has(exam.examId));
+  }
+}
+
 function renderExamList(student) {
   const listEl = document.getElementById('examList');
   const semEl = document.getElementById('examSemester');
@@ -5210,14 +5299,14 @@ function renderExamList(student) {
   }
 
   const sorted = [...exams].sort((a, b) =>
-    (a.week || 0) - (b.week || 0) ||
-    (a.weekday || 0) - (b.weekday || 0) ||
+    (Number(a.week) || 0) - (Number(b.week) || 0) ||
+    (Number(a.weekday) || 0) - (Number(b.weekday) || 0) ||
     String(a.time || '').localeCompare(String(b.time || ''))
   );
   countEl.textContent = `共 ${sorted.length} 场`;
 
   const rows = sorted.map(e => {
-    const dayIdx = (e.weekday || 0) - 1;
+    const dayIdx = (Number(e.weekday) || 0) - 1;
     const dayText = (dayIdx >= 0 && dayIdx < 7)
       ? CONFIG.dayNames[dayIdx]
       : (e.weekday ? `星期${e.weekday}` : '—');
@@ -5229,7 +5318,10 @@ function renderExamList(student) {
       : (typeText.includes('半期') || typeText.includes('期中') ? ' makeup' : '');
     const elig = e.eligibility || '';
     const eligCls = (elig && !elig.includes('有资格')) ? ' class="exam-elig-warn"' : '';
-    return `<tr>
+    const ignored = !!e.ignored;
+    const examId = e.examId || examIdOf(e);
+    const jsId = String(examId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    return `<tr${ignored ? ' class="exam-ignored"' : ''}>
       <td>${escapeHtml(weekText)}</td>
       <td>${escapeHtml(dayText)}</td>
       <td>${escapeHtml(timeText)}</td>
@@ -5238,13 +5330,47 @@ function renderExamList(student) {
       <td>${escapeHtml(e.location || '—')}</td>
       <td>${escapeHtml(e.seat || '—')}</td>
       <td${eligCls}>${escapeHtml(elig || '—')}</td>
+      <td><span class="exam-ignore-btn${ignored ? ' ignored' : ''}"
+                onclick="event.stopPropagation();toggleExamIgnore('${student.sid}', '${jsId}')"
+                title="${ignored ? '已忽略 - 点击取消忽略' : '点击忽略该考试（排班时不考虑此时段冲突）'}">${ignored ? '已忽略' : '忽略'}</span></td>
     </tr>`;
   }).join('');
 
   listEl.innerHTML = `<div class="exam-table-wrap"><table class="exam-table">
-    <thead><tr><th>周次</th><th>星期</th><th>时间</th><th>课程</th><th>类型</th><th>地点</th><th>座位</th><th>资格</th></tr></thead>
+    <thead><tr><th>周次</th><th>星期</th><th>时间</th><th>课程</th><th>类型</th><th>地点</th><th>座位</th><th>资格</th><th>操作</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table></div>`;
+  </table></div>
+  <div class="exam-hint">考试与课程一样会占用排班时段；点击「忽略」可忽略该场考试（受「清除忽略」/「清除所有忽略课程…」统一控制）</div>`;
+}
+
+/** 切换某场考试的忽略状态（写入同一份手动忽略集合） */
+function toggleExamIgnore(sid, examId) {
+  if (!state.ignoredCourses[sid]) {
+    state.ignoredCourses[sid] = new Set();
+  }
+  const ignoredSet = state.ignoredCourses[sid];
+  const student = state.students.find(s => s.sid === sid);
+  if (!student || !Array.isArray(student.exams)) return;
+  applyExamIgnores(student);
+  const exam = student.exams.find(e => e.examId === examId);
+  if (!exam) return;
+
+  if (ignoredSet.has(examId)) {
+    ignoredSet.delete(examId);
+  } else {
+    ignoredSet.add(examId);
+  }
+  exam.ignored = ignoredSet.has(examId);
+
+  saveIgnoredCourses();
+  showToast(exam.ignored ? '已忽略该考试（排班时将不考虑此时段冲突）' : '已取消忽略', 'info');
+
+  if (state.currentCourseModalSid === sid) {
+    renderExamList(student);
+  }
+  refreshView();
+  highlightAllConflicts();
+  updateButtons();
 }
 
 // ============================================================
@@ -5304,7 +5430,7 @@ function clearIgnoredCourses() {
 
   saveIgnoredCourses();
 
-  // 学生课表上的 ignored 标记同步清掉（现在只可能来自手动标记）
+  // 学生课表/考试上的 ignored 标记同步清掉（现在只可能来自手动标记）
   const student = state.students.find(s => s.sid === sid);
   if (student && student.courses) {
     for (const course of student.courses) {
@@ -5312,11 +5438,17 @@ function clearIgnoredCourses() {
     }
     renderCourseGrid(student);
   }
+  if (student && Array.isArray(student.exams)) {
+    for (const exam of student.exams) {
+      exam.ignored = false;
+    }
+    renderExamList(student);
+  }
 
   refreshView();
   highlightAllConflicts();
   updateButtons();
-  showToast('已清除该同学的全部忽略课程', 'info');
+  showToast('已清除该同学的全部忽略课程/考试', 'info');
 }
 
 /**
@@ -5333,11 +5465,19 @@ function countAllIgnoredCourses() {
     }
   }
   for (const student of state.students) {
-    if (!student.courses) continue;
-    for (const course of student.courses) {
-      if (!course.ignored) continue;
-      if (!perSid.has(student.sid)) perSid.set(student.sid, new Set());
-      perSid.get(student.sid).add(course.courseId);
+    if (student.courses) {
+      for (const course of student.courses) {
+        if (!course.ignored) continue;
+        if (!perSid.has(student.sid)) perSid.set(student.sid, new Set());
+        perSid.get(student.sid).add(course.courseId);
+      }
+    }
+    if (Array.isArray(student.exams)) {
+      for (const exam of student.exams) {
+        if (!exam.ignored) continue;
+        if (!perSid.has(student.sid)) perSid.set(student.sid, new Set());
+        perSid.get(student.sid).add(exam.examId || examIdOf(exam));
+      }
     }
   }
   let courses = 0;
@@ -5352,25 +5492,32 @@ function countAllIgnoredCourses() {
 function clearAllIgnoredCourses() {
   const { students, courses } = countAllIgnoredCourses();
   const message = courses > 0
-    ? `确定要清除全部 ${students} 名同学的 ${courses} 门已忽略课程吗？清除后这些课程将重新参与排班冲突判断。此操作不可撤销。`
-    : '当前没有已忽略的课程，确认后不会产生任何更改。确定继续吗？';
+    ? `确定要清除全部 ${students} 名同学的 ${courses} 门已忽略课程/考试吗？清除后这些课程/考试将重新参与排班冲突判断。此操作不可撤销。`
+    : '当前没有已忽略的课程或考试，确认后不会产生任何更改。确定继续吗？';
 
   showConfirm('清除所有忽略课程', message, () => {
     const before = countAllIgnoredCourses();
     state.ignoredCourses = {};
     for (const student of state.students) {
-      if (!student.courses) continue;
-      for (const course of student.courses) {
-        course.ignored = false;
+      if (student.courses) {
+        for (const course of student.courses) {
+          course.ignored = false;
+        }
+      }
+      if (Array.isArray(student.exams)) {
+        for (const exam of student.exams) {
+          exam.ignored = false;
+        }
       }
     }
     saveIgnoredCourses();
 
-    // 若课表弹窗开着，同步刷新当前同学的课表着色
+    // 若课表弹窗开着，同步刷新当前同学的课表着色与考试忽略态
     const sid = state.currentCourseModalSid;
     if (sid) {
       const current = state.students.find(s => s.sid === sid);
       if (current && current.courses) renderCourseGrid(current);
+      if (current && Array.isArray(current.exams)) renderExamList(current);
     }
 
     refreshView();
@@ -5378,9 +5525,9 @@ function clearAllIgnoredCourses() {
     updateButtons();
 
     if (before.courses === 0) {
-      showToast('当前没有已忽略的课程', 'info');
+      showToast('当前没有已忽略的课程或考试', 'info');
     } else {
-      showToast(`已清除全部 ${before.courses} 门忽略课程（涉及 ${before.students} 名同学）`, 'success');
+      showToast(`已清除全部 ${before.courses} 门忽略课程/考试（涉及 ${before.students} 名同学）`, 'success');
     }
   });
 }
@@ -5426,17 +5573,35 @@ function ignoreCoursesBeforeWeek(week) {
   let courses = 0;
   const sids = new Set();
   for (const student of state.students) {
-    if (!student.courses) continue;
-    for (const course of student.courses) {
-      if (course.ignored) continue;             // 已经忽略过的不重复计数
-      if (!isCourseBeforeWeek(course, week)) continue;
-      if (!state.ignoredCourses[student.sid]) {
-        state.ignoredCourses[student.sid] = new Set();
+    if (student.courses) {
+      for (const course of student.courses) {
+        if (course.ignored) continue;             // 已经忽略过的不重复计数
+        if (!isCourseBeforeWeek(course, week)) continue;
+        if (!state.ignoredCourses[student.sid]) {
+          state.ignoredCourses[student.sid] = new Set();
+        }
+        state.ignoredCourses[student.sid].add(course.courseId);
+        course.ignored = true;
+        courses++;
+        sids.add(student.sid);
       }
-      state.ignoredCourses[student.sid].add(course.courseId);
-      course.ignored = true;
-      courses++;
-      sids.add(student.sid);
+    }
+    // 考试同样按「周次早于 N」参与批量忽略（第 N 周本身不忽略）
+    if (Array.isArray(student.exams)) {
+      for (const exam of student.exams) {
+        if (exam.ignored) continue;
+        const w = Number(exam.week) || 0;
+        if (!w || w >= week) continue;
+        const eid = exam.examId || examIdOf(exam);
+        if (!state.ignoredCourses[student.sid]) {
+          state.ignoredCourses[student.sid] = new Set();
+        }
+        state.ignoredCourses[student.sid].add(eid);
+        exam.examId = eid;
+        exam.ignored = true;
+        courses++;
+        sids.add(student.sid);
+      }
     }
   }
   if (courses > 0) saveIgnoredCourses();
@@ -5510,11 +5675,12 @@ function confirmIgnoreBeforeWeek() {
     showToast(`已忽略第 ${week} 周之前的 ${courses} 门课程（涉及 ${students} 名同学）`, 'success');
   }
 
-  // 课表弹窗开着时同步刷新该同学的课表着色
+  // 课表弹窗开着时同步刷新该同学的课表着色与考试忽略态
   const sid = state.currentCourseModalSid;
   if (sid) {
     const student = state.students.find(s => s.sid === sid);
     if (student && student.courses) renderCourseGrid(student);
+    if (student && Array.isArray(student.exams)) renderExamList(student);
   }
 
   refreshView();
@@ -5547,7 +5713,7 @@ function highlightConflictsForStudent(sid) {
     const { dayIdx, shift } = info;
     if (!shift.conflictPeriods || shift.conflictPeriods.length === 0) return;
 
-    if (hasConflict(student.courses, dayIdx + 1, shift.conflictPeriods, weekType)) {
+    if (hasConflict(student.courses, dayIdx + 1, shift.conflictPeriods, weekType, student.exams)) {
       cell.classList.add('conflict-warn');
     }
   });
@@ -5589,7 +5755,7 @@ function highlightAllConflicts() {
     for (const sid of assignment) {
       const student = state.students.find(s => s.sid === sid);
       if (!student || !student.courses) continue;
-      if (hasConflict(student.courses, dayIdx + 1, shift.conflictPeriods, weekType)) {
+      if (hasConflict(student.courses, dayIdx + 1, shift.conflictPeriods, weekType, student.exams)) {
         conflicting.push(student.name);
       }
     }
@@ -5783,7 +5949,7 @@ function exportFreeSchedule() {
       const weekday = d + 1;
       const freeStudents = readyStudents.filter(s => {
         if (!s.courses) return true;
-        return !hasConflict(s.courses, weekday, shift.conflictPeriods, wt);
+        return !hasConflict(s.courses, weekday, shift.conflictPeriods, wt, s.exams);
       });
       return joinNames(freeStudents.map(s => s.name));
     });
@@ -5867,6 +6033,7 @@ function handleImportFile(event) {
           examSemester: s.examSemester || '',
           examsError: ''
         };
+        applyExamIgnores(student);
         // 恢复课表数据（ignoreCourseId 由 state.ignoredCourses 提供，parseCourses 会套用）
         if (s.rawCourses && s.rawCourses.length > 0) {
           student.rawCourses = s.rawCourses;

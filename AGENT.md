@@ -143,7 +143,8 @@ API 端点：
 | `getExportSeparator()` / `exportSeparatorChar()` / `setExportSeparator()` / `joinNames()` / `loadExportSettings()` | 名字分隔符（`、` 或换行符）的读写与拼接，见 §4.17 |
 | `openIgnoreBeforeWeek()` / `closeIgnoreBeforeWeek()` / `confirmIgnoreBeforeWeek()` / `parseIgnoreBeforeWeek()` / `guessIgnoreBeforeWeekDefault()` | 「编辑」菜单 →「忽略某周之前的课程…」弹窗的开关与周次解析，见 §4.18.1 |
 | `isCourseBeforeWeek()` / `ignoreCoursesBeforeWeek()` | 批量手动忽略的判据（最大周次 < N）/ 真正写入，见 §4.18.1 |
-| `countAllIgnoredCourses()` / `clearAllIgnoredCourses()` | 统计全员忽略课程数 / 「编辑」菜单 →「清除所有忽略课程…」一键清空全员忽略（经 `showConfirm` 确认），见 §4.18.1 |
+| `countAllIgnoredCourses()` / `clearAllIgnoredCourses()` | 统计全员忽略课程/考试数 / 「编辑」菜单 →「清除所有忽略课程…」一键清空全员忽略（经 `showConfirm` 确认），见 §4.18.1 |
+| `renderExamList()` / `toggleExamIgnore()` / `examIdOf()` / `parseExamPeriods()` / `applyExamIgnores()` | 课表弹窗内的考试安排表格、单场考试忽略、考试 ID / 冲突节次解析与忽略态套用，见 §4.19 |
 | `buildPersonSheet()` | 「人员表」工作表（按人聚合班次，随值班表导出），见 §4.11 |
 | `handleImportFile()` / `handleTemplateFileImport()` / `applyImportedTemplate()` | 导入数据 / 导入模板文件（后者**立即生效并自动打开模板编辑器**，见 §4.12） |
 | `MENU_IDS` / `openMenuId` / `setMenuOpen()` / `toggleMenu()` / `menuRun()` | 顶部菜单栏的一级菜单清单、展开状态与开合逻辑，见 §4.12 |
@@ -191,6 +192,15 @@ API 端点：
 返回 `true` 表示**有冲突、不能排班**（注意不是「可以排」）。
 班次若 `conflictPeriods` 为空数组（如午休班），则永不冲突。
 `isFullDay`（连上 ≥8 节）的课程与所有时段冲突。
+
+### 4.4.1 考试安排同样参与冲突（`hasConflict` 的第 5 个参数）
+
+`hasConflict(courses, weekday, shiftConflictPeriods, weekType, exams)` 的第 5 个参数可选：
+传入 `student.exams` 时，**未被忽略的考试**与课程按同一口径参与冲突判断（按周次奇偶归到单/双周、
+按 `试卷节次` 与班次 `conflictPeriods` 是否重叠）。所有涉及某个学生的调用点都已传 `student.exams`
+（`canTakeShift`、拖拽预览/落点、空课表渲染与导出、冲突高亮等），新增调用点时不要漏传。
+考试忽略 ID 以 `exam:` 前缀存进同一份 `state.ignoredCourses` 集合，因此**单场忽略、弹窗「清除忽略」、
+「忽略某周之前的课程…」与「清除所有忽略课程…」自动统一生效**，随 `exportData()` 一起导出。
 
 ### 4.5 排班数据的清理时机
 
@@ -924,6 +934,16 @@ if (state.ignoredCourses[student.sid]) state.ignoredCourses[student.sid].clear()
   并同步刷新（若开着）当前课表弹窗、`refreshView()`、`highlightAllConflicts()`、`updateButtons()`，
   **不影响已有排班、位置锁与学生锁**。测试见 `.selftest/test-integration.js` §53。
 
+#### 4.19 考试安排展示与忽略（§55）
+
+- 课表弹窗下方 `#examList` 展示当前学期考试，每行右侧「忽略」按钮调用
+  `toggleExamIgnore(sid, examId)`，ID 由 `examIdOf(exam)` 生成（`exam:` 前缀，字段拼装稳定）。
+- `applyExamIgnores(student)` 在每次拿到课表/导入数据后调用：补 `examId`、`periods`，
+  并按 `state.ignoredCourses` 套用 `exam.ignored`（与 `parseCourses` 对课程的做法一致）。
+- 考试的周次只按奇偶归入单/双周（与课程同一简化模型）；无周次时视为单双周都冲突。
+- 所有忽略入口统一控制考试：单项 `toggleExamIgnore`、弹窗「清除忽略」`clearIgnoredCourses()`、
+  批量「忽略某周之前的课程…」（考试 `week < N`）、「清除所有忽略课程…」`clearAllIgnoredCourses()`。
+
 ---
 
 ## 5. 测试
@@ -945,7 +965,8 @@ test-integration.js     排班、剪枝、渲染、导出、导入往返、每�
                                 导入模板文件立即生效并自动开编辑器（§49，见 §4.12）、
                                 手动忽略课程（§51，无自动忽略 + 刷新不清空忽略，见 §4.18）、
                                 「忽略某周之前的课程…」批量入口（§52，见 §4.18.1）、
-                                「清除所有忽略课程…」一键全员清除与确认框（§53，见 §4.18.1）
+                                「清除所有忽略课程…」一键全员清除与确认框（§53，见 §4.18.1）、
+                                考试冲突 / 单项忽略 / 一键忽略（§54-§55，见 §4.19）
 test-layout.js          排班日分组（预设/自定义、模式往返、动态渲染与导出、未排班时的表格、
                                 分组只排单周/双周）、学号列表入场动画（只播一次 + 逐条错峰 + 就地更新，
                                 §L25b，见 §4.13）、学号列表搜索（§L25c，纯视图过滤，见 §4.15）、
