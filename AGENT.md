@@ -81,13 +81,14 @@ lxml、beautifulsoup4、openpyxl 等）均未被引用，是历史遗留或曾�
 | `ProxyHandler` | 继承 `SimpleHTTPRequestHandler`，`directory=TEMPLATE_DIR` |
 | `fetch_redrock(sid)` | 主数据源：红岩网校 JSON API |
 | `fetch_jwzx(sid)` | 备数据源：教务在线 HTML 爬虫 + `parse_jwzx_html` 解析 |
+| `fetch_exams(sid)` | 考试安排：教务在线 `showKsap.php`（无需登录）+ `parse_exams_html` 解析，结果并入课表响应 |
 | `get_kebiao()` | 依次尝试上述两个源，都失败返回 502 |
 | `end_headers()` | 统一补发禁缓存响应头，见 §6.1 |
 | `generate_demo(sid)` | **死代码**：定义了但无任何调用点，改动时可忽略或删除 |
 
 API 端点：
 
-- `GET /api/kebiao?sid=<10位学号>` — 多源自动降级（前端实际使用）
+- `GET /api/kebiao?sid=<10位学号>` — 多源自动降级（前端实际使用），响应额外含 `exams` / `examSemester` / `examsError`（考试安排失败不影响课表返回）
 - `GET /api/student_info?sid=` — 与上者同实现
 - `GET /api/kebiao_jwzx?sid=` — 仅走教务在线
 - 学号必须匹配 `^\d{10}$`，否则 400
@@ -133,6 +134,7 @@ API 端点：
 | `scheduleNoticeText()` / `applyScheduleView()` | 未排班 / 未获取课表时的提示条文案（**已指向顶部「文件」菜单**，改菜单别忘同步）/ 统一切换两个视图的显示 |
 | `buildGridSkeleton()` | 值班表与空课表共用的网格骨架 |
 | `renderSchedule()` / `renderFreeSchedule()` | 值班表 / 空课表渲染 |
+| `renderExamList()` | 课表弹窗内的考试安排表格（排序、HTML 转义、空状态/错误提示） |
 | `renderTemplateEditor()` / `renderShiftCard()` | 模板编辑器 UI |
 | `tplSetMode()` / `tplAddGroup()` / `tplToggleDay()` / `tplExplodeToDays()` | 分组模式与结构编辑 |
 | `validateDraft()` / `templateWarnings()` / `saveTemplateEditor()` | 保存前校验（阻断）/ 提示（不阻断）/ 应用模板 |
