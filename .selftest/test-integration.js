@@ -2521,6 +2521,362 @@ Promise.resolve(run).then(() => {
       g('saveIgnoredCourses()');
       eq(JSON.stringify(g('localStorage._dump()')), '{}', '忽略课程仍然不写入 localStorage');
 
+      // ── 52. 「编辑」菜单 → 忽略某周之前的课程…（手动忽略的批量入口，见 §4.18） ──
+      // 口径（用户原话）：在编辑菜单里加一键忽略「第几周之前」的课程，点开弹对话框输入周数，
+      //   然后忽略在**这周之前**的课程，**不包括该周**。
+      section('52. 「忽略某周之前的课程…」：批量手动忽略（不含该周）');
+
+      // 2a. 静态接线：菜单项在「编辑」面板内、走 menuRun、弹窗与函数都在
+      const ibHtml = rawHtml();
+      const iEdit53 = ibHtml.indexOf('id="menuEdit"');
+      const iPersonal53 = ibHtml.indexOf('id="menuPersonal"');
+      const editPanel53 = ibHtml.slice(iEdit53, iPersonal53);
+      ok(editPanel53.includes('menuRun(openIgnoreBeforeWeek)'),
+         '「忽略某周之前的课程…」在「编辑」菜单面板内，且走 menuRun（会弹窗，先收菜单）');
+      ok(ibHtml.includes('id="ignoreBeforeWeekModal"'),
+         '源码里存在对话框 #ignoreBeforeWeekModal');
+      ok(ibHtml.indexOf('id="ignoreBeforeWeekModal"') > ibHtml.indexOf('id="confirmModal"'),
+         '弹窗排在 #confirmModal 之后（§6.7 的层叠前提不变）');
+      ok(ibHtml.indexOf('id="ignoreBeforeWeekModal"') < ibHtml.indexOf('id="templateModal"'),
+         '弹窗排在 #templateModal 之前（不插进「确认框在模板窗之前」这条前提里）');
+      ok(/if \(document\.getElementById\('ignoreBeforeWeekModal'\)\.classList\.contains\('show'\)\)/.test(ibHtml),
+         '全局 Esc 分支里有它自己的关闭判断（不会去关底下的窗口）');
+      ['openIgnoreBeforeWeek', 'closeIgnoreBeforeWeek', 'confirmIgnoreBeforeWeek',
+       'parseIgnoreBeforeWeek', 'isCourseBeforeWeek', 'ignoreCoursesBeforeWeek'].forEach(fn => {
+        ok(g(`typeof ${fn}`) === 'function', `已定义 ${fn}()`);
+      });
+      ok(!ibHtml.includes('id="ignoreBeforeWeekHint"'),
+         '弹窗内不再包含说明文案容器 #ignoreBeforeWeekHint（用户要求删除）');
+      ok(!ibHtml.includes('只忽略「在第 N 周之前就已全部结课」的课程——'),
+         '弹窗内不再包含规则提示文案');
+      // 它仍然只是手动集合的一个入口：没有新增自动忽略字段 / 规则
+      const ibNoComment = ibHtml
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+      ok(!/ignoreCourseKeywords/.test(ibNoComment), '批量入口没有引入 ignoreCourseKeywords（仍是手动来源）');
+      ok(!/autoIgnored/.test(ibNoComment), '批量入口没有引入 autoIgnored 字段');
+
+      // 2b. 判据：只忽略「所有周次都早于 N」的课程；第 N 周本身不忽略
+      const mkC = (n, weeks) => `{name:"${n}",courseId:"${n}",weeks:${JSON.stringify(weeks)},ignored:false}`;
+      const ibCourses = [
+        'A 全在第 5 周前',          [1, 2, 3, 4, 5],
+        'B 跨过第 6 周',            [1, 2, 3, 4, 5, 6, 7],
+        'C 只在第 6 周及以后',       [6, 7, 8],
+        'D 只有第 6 周',            [6],
+        'E 空周次',                [],
+      ];
+      const ibSpec = [];
+      for (let i = 0; i < ibCourses.length; i += 2) {
+        ibSpec.push(mkC(ibCourses[i], ibCourses[i + 1]));
+      }
+      g(`state.ignoredCourses = {};
+         state.students = [{ sid:"2025210009", name:"批量", status:"ready",
+           courses: [${ibSpec.join(',')}], rawCourses: [] }];`);
+
+      eq(g('isCourseBeforeWeek(state.students[0].courses[0], 6)'), true,
+         '全部周次都早于第 6 周 → 属于「第 6 周之前」的课程');
+      eq(g('isCourseBeforeWeek(state.students[0].courses[1], 6)'), false,
+         '有任意一周落在第 6 周或更晚 → 不算「第 6 周之前」（照常参与冲突）');
+      eq(g('isCourseBeforeWeek(state.students[0].courses[3], 6)'), false,
+         '只有第 6 周 → 不忽略（第 N 周本身不算「之前」）');
+      eq(g('isCourseBeforeWeek(state.students[0].courses[4], 6)'), false,
+         '周次为空 → 不忽略（无法判断，宁可不忽略）');
+
+      // 2d. 真的执行：只有 A 进入忽略集合，其它原样
+      eq(g('JSON.stringify(ignoreCoursesBeforeWeek(6))'), JSON.stringify({ students: 1, courses: 1 }),
+         '执行后报告 1 门课程 / 1 名同学');
+      eq(g('JSON.stringify(state.students[0].courses.map(c => c.ignored))'),
+         '[true,false,false,false,false]', '只有「全在第 6 周之前」的那门被标记为忽略');
+      eq(g('JSON.stringify([...state.ignoredCourses["2025210009"]])'), JSON.stringify(['A 全在第 5 周前']),
+         '课程 ID 进入了手动忽略集合（唯一来源不变）');
+
+      // 2e. 幂等：再跑一次不重复计数、也不会报错
+      eq(g('JSON.stringify(ignoreCoursesBeforeWeek(6))'), JSON.stringify({ students: 0, courses: 0 }),
+         '重复执行不会重复计数（已忽略的不再算）');
+
+      // 2f. 周次解析：空 / 0 / 负数 / 非数字一律 null，过大夹到上限
+      eq(g('parseIgnoreBeforeWeek("")'), null, '空值 → null');
+      eq(g('parseIgnoreBeforeWeek("0")'), null, '0 → null');
+      eq(g('parseIgnoreBeforeWeek("-3")'), null, '负数 → null');
+      eq(g('parseIgnoreBeforeWeek("abc")'), null, '非数字 → null');
+      eq(g('parseIgnoreBeforeWeek("10")'), 10, '正常值原样解析');
+      eq(g('parseIgnoreBeforeWeek(String(IGNORE_BEFORE_WEEK_MAX + 50))'), Number(g('IGNORE_BEFORE_WEEK_MAX')),
+         '超大值夹到 IGNORE_BEFORE_WEEK_MAX');
+
+      // 2g. 对话框行为：打开 → 输入 6 → 点「忽略」。周数非法时**不关窗**且不改数据
+      g('state.ignoredCourses = {}; state.students[0].courses.forEach(c => c.ignored = false);');
+      g('state.currentCourseModalSid = null');
+      g('state.ignoreBeforeWeek = null;');
+      g('state.students[0].nowWeek = 0;');
+      g('openIgnoreBeforeWeek()');
+      eq(el('ignoreBeforeWeekModal').classList.contains('show'), true, 'openIgnoreBeforeWeek 打开对话框');
+      eq(el('ignoreBeforeWeekInput').value, '1', '没有当前教学周时默认周数为 1');
+
+      // 默认值优先取课表带回来的「当前教学周」，贴近「不包括当前周」的意图
+      g('closeIgnoreBeforeWeek(); state.students[0].nowWeek = 9; state.ignoreBeforeWeek = null;');
+      g('openIgnoreBeforeWeek()');
+      eq(el('ignoreBeforeWeekInput').value, '9', '有当前教学周（nowWeek=9）时默认周数取 9');
+
+      el('ignoreBeforeWeekInput').value = '0';
+      g('confirmIgnoreBeforeWeek()');
+      eq(el('ignoreBeforeWeekModal').classList.contains('show'), true,
+         '周数非法时对话框保持打开（让用户直接改）');
+      eq(g('JSON.stringify([...state.ignoredCourses["2025210009"] || []])'), '[]',
+         '周数非法时一个课程都不忽略');
+
+      el('ignoreBeforeWeekInput').value = '6';
+      g('confirmIgnoreBeforeWeek()');
+      eq(el('ignoreBeforeWeekModal').classList.contains('show'), false, '执行后对话框自动关闭');
+      eq(g('JSON.stringify(state.students[0].courses.map(c => c.ignored))'),
+         '[true,false,false,false,false]', '对话框路径同样只忽略第 6 周之前的课程');
+      eq(g('state.ignoreBeforeWeek'), 6, '记住本次输入的周次（只在内存，见 §7.3）');
+
+      // 2h. 「清除忽略」（课表弹窗那个）能把批量忽略的也一起撤销
+      g('state.currentCourseModalSid = "2025210009";');
+      g('clearIgnoredCourses()');
+      eq(g('JSON.stringify([...state.ignoredCourses["2025210009"]])'), '[]',
+         '「清除忽略」可以撤销批量标记（它只是一个手动集合）');
+      eq(g('JSON.stringify(state.students[0].courses.map(c => c.ignored))'),
+         '[false,false,false,false,false]', '课程上的 ignored 标记同步清掉');
+
+      // 2i. 仍然不持久化：批量入口不写 localStorage
+      g('saveIgnoredCourses()');
+      eq(JSON.stringify(g('localStorage._dump()')), '{}', '批量忽略同样不写入 localStorage');
+
+      // ── 53. 「编辑」菜单 → 清除所有忽略课程…（一键清除全员忽略 + 确认弹窗） ──
+      section('53. 「清除所有忽略课程…」：一键清除全员忽略与确认弹窗');
+
+      // 53a. 静态接线：菜单项在「编辑」面板内、走 menuRun、复用确认弹窗
+      const caHtml = rawHtml();
+      const iEdit53b = caHtml.indexOf('id="menuEdit"');
+      const iPersonal53b = caHtml.indexOf('id="menuPersonal"');
+      const editPanel53b = caHtml.slice(iEdit53b, iPersonal53b);
+      ok(editPanel53b.includes('id="menuClearAllIgnored"'),
+         '「编辑」菜单面板内存在 #menuClearAllIgnored');
+      ok(editPanel53b.includes('menuRun(clearAllIgnoredCourses)'),
+         '「清除所有忽略课程…」走 menuRun（会弹确认框，先收菜单）');
+      ok(g('typeof countAllIgnoredCourses') === 'function', '已定义 countAllIgnoredCourses()');
+      ok(g('typeof clearAllIgnoredCourses') === 'function', '已定义 clearAllIgnoredCourses()');
+      ok(caHtml.includes('id="confirmOkBtn"'), '确认弹窗里存在「确认」按钮 #confirmOkBtn');
+      ok(caHtml.includes('清除所有忽略课程…'), '使用指南与菜单文案同步包含「清除所有忽略课程…」');
+
+      // 53b. 准备多同学忽略数据（含课表已加载与仅在 ignoredCourses 集合中的未加载记录），外加已有排班/锁定
+      g(`state.ignoredCourses = {
+           "2025210001": new Set(["c1", "c2"]),
+           "2025210002": new Set(["c3"]),
+           "2025210099": new Set(["c_unloaded"])
+         };
+         state.students = [
+           { sid: "2025210001", name: "甲", status: "ready",
+             courses: [
+               { name: "高数", courseId: "c1", weeks: [1,2], ignored: true },
+               { name: "线代", courseId: "c2", weeks: [1,2], ignored: true },
+               { name: "大英", courseId: "c_keep", weeks: [1,2], ignored: false }
+             ], rawCourses: [] },
+           { sid: "2025210002", name: "乙", status: "ready",
+             courses: [
+               { name: "体育", courseId: "c3", weeks: [1,2], ignored: true }
+             ], rawCourses: [] }
+         ];
+         state.assignments = { odd: { "odd_0_w1": ["2025210001"] }, even: {} };
+         state.locks = { odd: { "odd_0_w1": ["2025210001"] }, even: {} };
+         state.studentLocks = ["2025210002"];
+         state.currentCourseModalSid = null;`);
+
+      // 53c. 只读统计准确去重，不改状态
+      eq(g('JSON.stringify(countAllIgnoredCourses())'), JSON.stringify({ students: 3, courses: 4 }),
+         'countAllIgnoredCourses 准确统计 3 名同学 / 4 门忽略课程（含未加载课表的条目，不重复计）');
+
+      // 53d. 从「编辑」菜单触发 → 菜单先收起，再弹出确认框且展示将清除的数量
+      g("setMenuOpen('menuEdit', true)");
+      eq(g('openMenuId'), 'menuEdit', '先展开「编辑」菜单');
+      g('menuRun(clearAllIgnoredCourses)');
+      eq(g('openMenuId'), null, '点击后「编辑」菜单自动收起');
+      eq(el('confirmModal').classList.contains('show'), true, '弹出确认框 #confirmModal');
+      eq(String(el('confirmTitle').textContent), '清除所有忽略课程', '确认框标题正确');
+      ok(String(el('confirmMessage').textContent).includes('3 名同学')
+         && String(el('confirmMessage').textContent).includes('4 门'),
+         '确认框文案列出将清除的同学数与课程数');
+
+      // 53e. 点「取消」（closeConfirm）→ 弹窗关闭，所有忽略原封不动
+      g('closeConfirm()');
+      eq(el('confirmModal').classList.contains('show'), false, '取消后确认框关闭');
+      eq(g('JSON.stringify(countAllIgnoredCourses())'), JSON.stringify({ students: 3, courses: 4 }),
+         '取消后不清除任何忽略课程');
+      eq(g('state.students[0].courses[0].ignored'), true, '取消后课程 ignored 标记保持为 true');
+
+      // 53f. 点「确认」→ 一键清空全部同学的忽略，且不误伤排班与锁定
+      g(`(function(){
+           const old = showConfirm;
+           let capturedFn = null;
+           showConfirm = (t, m, fn) => { capturedFn = fn; old(t, m, fn); };
+           try {
+             clearAllIgnoredCourses();
+             closeConfirm();
+             if (capturedFn) capturedFn();
+           } finally {
+             showConfirm = old;
+           }
+         })()`);
+      eq(g('JSON.stringify(state.ignoredCourses)'), '{}', '确认后 state.ignoredCourses 彻底清空');
+      eq(g('JSON.stringify(countAllIgnoredCourses())'), JSON.stringify({ students: 0, courses: 0 }),
+         '确认后统计归零');
+      eq(g('JSON.stringify(state.students[0].courses.map(c => c.ignored))'), '[false,false,false]',
+         '同学甲的所有课程 ignored 均置为 false');
+      eq(g('JSON.stringify(state.students[1].courses.map(c => c.ignored))'), '[false]',
+         '同学乙的所有课程 ignored 均置为 false');
+      eq(g('JSON.stringify(state.assignments.odd["odd_0_w1"])'), '["2025210001"]',
+         '一键清除忽略不会误删已有排班');
+      eq(g('JSON.stringify(state.locks.odd["odd_0_w1"])'), '["2025210001"]',
+         '一键清除忽略不会误删位置锁');
+      eq(g('JSON.stringify(state.studentLocks)'), '["2025210002"]',
+         '一键清除忽略不会误删学生锁');
+
+      // 53g. 无忽略课程时同样弹出确认框并明确告知「当前没有已忽略的课程」
+      g('clearAllIgnoredCourses()');
+      eq(el('confirmModal').classList.contains('show'), true, '无忽略时仍弹出确认框');
+      ok(String(el('confirmMessage').textContent).includes('当前没有已忽略的课程'),
+         '无忽略时确认框文案诚实提示当前没有已忽略的课程');
+      g('closeConfirm()');
+
+      // 53h. 仍然不写 localStorage（§7.3）
+      eq(JSON.stringify(g('localStorage._dump()')), '{}', '清除全部忽略不写入 localStorage');
+
+      // ── 54. 考试安排：随课表一起展示 ──
+      section('54. 考试安排渲染与导入导出');
+      g(`state.students = [{ sid:'2025210001', name:'刘婕', status:'ready', courses:[], rawCourses:[], exams:[
+          {week:18, weekday:1, period:'第7-8节', time:'16:10-18:10', course:'随机数学', examType:'期末', location:'3104', seat:'7', eligibility:'待定'},
+          {week:9, weekday:6, period:'第3-4节', time:'10:10-12:10', course:'<b>A&B</b>', examType:'半期', location:'3502', seat:'19', eligibility:''}
+        ], examSemester:'2026-2027学年1学期' }];`);
+      g(`renderExamList(state.students[0])`);
+      const examHtml = el('examList').innerHTML;
+      ok(examHtml.includes('随机数学') && examHtml.includes('3502'), '考试课程与地点被渲染');
+      eq(el('examSemester').textContent, '2026-2027学年1学期', '学期显示在弹窗内');
+      ok(examHtml.indexOf('第3-4节') < examHtml.indexOf('第7-8节'), '考试按周次/星期/时间排序');
+      ok(examHtml.includes('&lt;b&gt;A&amp;B&lt;/b&gt;'), '考试字段经过 HTML 转义');
+      eq(el('examCount').textContent, '共 2 场', '显示考试场次数量');
+      g(`renderExamList({ exams: [], examSemester: '' })`);
+      ok(el('examList').innerHTML.includes('暂无考试安排'), '无考试时给出空状态提示');
+      g(`renderExamList({ exams: [], examsError: '考试安排请求超时' })`);
+      ok(el('examList').innerHTML.includes('考试安排请求超时'), '获取失败时展示错误原因');
+
+      // 导出 JSON 需带上考试安排
+      g(`state.students = [{ sid:'2025210001', name:'刘婕', status:'ready', courses:[], rawCourses:[],
+           exams:[{week:9,weekday:6,course:'随机数学'}], examSemester:'2026-2027学年1学期' }];`);
+      g(`globalThis.__oldCreate = URL.createObjectURL;
+         URL.createObjectURL = (b) => { globalThis.__blob = b; return 'blob:x'; };
+         exportData();`);
+      const exportedStudent = JSON.parse(g('String(__blob.parts[0])')).students[0];
+      eq(exportedStudent.exams.length, 1, '导出的 JSON 含考试安排');
+      eq(exportedStudent.examSemester, '2026-2027学年1学期', '导出的 JSON 含考试学期');
+      g('URL.createObjectURL = globalThis.__oldCreate;');
+
+      // ── 55. 考试冲突与忽略：考试时无法排班，可单独忽略，并受一键忽略控制 ──
+      section('55. 考试冲突、单项忽略与一键忽略');
+      g(`state.ignoredCourses = {};
+         state.students = [{ sid:'2025210001', name:'刘婕', status:'ready', courses:[], rawCourses:[],
+           exams: [
+             {week:9, weekday:6, period:'第3-4节', time:'10:10-12:10', course:'随机数学', examType:'半期',
+              location:'3502', seat:'19', eligibility:''},
+             {week:18, weekday:1, period:'第7-8节', time:'16:10-18:10', course:'大学物理B', examType:'期末',
+              location:'3408', seat:'60', eligibility:'待定'}
+           ], examSemester:'2026-2027学年1学期' }];
+         applyExamIgnores(state.students[0]);`);
+      eq(g('JSON.stringify(state.students[0].exams[0].periods)'), '[3,4]',
+         '考试节次从「第3-4节」解析为 [3,4]');
+      ok(String(g('state.students[0].exams[0].examId')).startsWith('exam:'), '考试有稳定的忽略 ID');
+
+      // 考试冲突：单周第 9 周周六第 3-4 节，与周六 [3,4] 班次冲突
+      eq(g('hasConflict(state.students[0].courses, 6, [3,4], "odd", state.students[0].exams)'), true,
+         '考试时段与值班时段重叠 → 单周冲突（无法排班）');
+      eq(g('hasConflict(state.students[0].courses, 6, [3,4], "even", state.students[0].exams)'), false,
+         '第 9 周考试不影响双周排班');
+      eq(g('hasConflict(state.students[0].courses, 1, [7,8], "even", state.students[0].exams)'), true,
+         '第 18 周考试与双周周一第 7-8 节冲突');
+      eq(g('hasConflict(state.students[0].courses, 1, [7,8], "odd", state.students[0].exams)'), false,
+         '第 18 周考试不影响单周排班');
+      eq(g('hasConflict(state.students[0].courses, 6, [3,4], "odd")'), false,
+         '不传 exams 时保持原有行为（兼容旧调用/旧测试）');
+      eq(g(`canTakeShift(state.students[0], 'odd', 5, {conflictPeriods:[3,4]})`), false,
+         'canTakeShift 因考试冲突拒绝排班');
+      eq(g(`canTakeShift(state.students[0], 'odd', 5, {conflictPeriods:[1,2]})`), true,
+         '不重叠时段仍可排班');
+      eq(g('JSON.stringify(getConflictCourses(state.students[0], 6, [3,4], "odd").map(c => c.name))'),
+         JSON.stringify(['考试:随机数学']), '冲突明细包含考试名称');
+
+      // 单独忽略考试：点击 toggleExamIgnore
+      g(`state.currentCourseModalSid = '2025210001'; renderExamList(state.students[0])`);
+      ok(el('examList').innerHTML.includes('toggleExamIgnore'), '考试表格渲染了「忽略」按钮');
+      const examIgnoreId = g('state.students[0].exams[0].examId');
+      g(`toggleExamIgnore('2025210001', ${JSON.stringify(examIgnoreId)})`);
+      eq(g('state.students[0].exams[0].ignored'), true, '点击忽略后该考试 ignored=true');
+      ok(g(`state.ignoredCourses['2025210001'].has(${JSON.stringify(examIgnoreId)})`),
+         '考试的忽略 ID 写入同一份手动忽略集合');
+      eq(g('hasConflict(state.students[0].courses, 6, [3,4], "odd", state.students[0].exams)'), false,
+         '忽略考试后不再与该时段冲突');
+      eq(g(`canTakeShift(state.students[0], 'odd', 5, {conflictPeriods:[3,4]})`), true,
+         '忽略考试后可以正常排班');
+      ok(el('examList').innerHTML.includes('已忽略'), '刷新后的考试行显示「已忽略」');
+
+      // 再点一次取消忽略
+      g(`toggleExamIgnore('2025210001', ${JSON.stringify(examIgnoreId)})`);
+      eq(g('state.students[0].exams[0].ignored'), false, '再次点击取消忽略');
+      eq(g('hasConflict(state.students[0].courses, 6, [3,4], "odd", state.students[0].exams)'), true,
+         '取消忽略后考试冲突恢复');
+
+      // 「清除忽略」（课表弹窗按钮）同时撤销考试忽略
+      g(`toggleExamIgnore('2025210001', ${JSON.stringify(examIgnoreId)}); state.currentCourseModalSid = '2025210001';`);
+      g('clearIgnoredCourses()');
+      eq(g('state.students[0].exams[0].ignored'), false, '「清除忽略」同步清除考试忽略');
+      eq(g('JSON.stringify([...state.ignoredCourses["2025210001"]])'), '[]',
+         '「清除忽略」清空手动忽略集合（含考试 ID）');
+
+      // 「清除所有忽略课程…」一键清除：统计与清理都要包含考试
+      g(`state.ignoredCourses = { '2025210001': new Set([state.students[0].exams[0].examId]) };
+         state.students[0].exams[0].ignored = true;
+         state.students[0].exams[1].ignored = false;
+         state.currentCourseModalSid = null;`);
+      eq(g('JSON.stringify(countAllIgnoredCourses())'), JSON.stringify({ students: 1, courses: 1 }),
+         'countAllIgnoredCourses 把考试忽略计入统计');
+      g('clearAllIgnoredCourses()');
+      ok(String(el('confirmMessage').textContent).includes('课程/考试'),
+         '一键清除确认框文案包含课程/考试');
+      g(`(function(){
+           const old = showConfirm;
+           let capturedFn = null;
+           showConfirm = (t, m, fn) => { capturedFn = fn; old(t, m, fn); };
+           try { clearAllIgnoredCourses(); closeConfirm(); if (capturedFn) capturedFn(); }
+           finally { showConfirm = old; }
+         })()`);
+      eq(g('state.students[0].exams[0].ignored'), false, '一键清除后考试 ignored 置为 false');
+      eq(g('JSON.stringify(countAllIgnoredCourses())'), JSON.stringify({ students: 0, courses: 0 }),
+         '一键清除后考试忽略统计归零');
+
+      // 「忽略某周之前的课程…」批量入口也把周次早于 N 的考试一并忽略（第 N 周不忽略）
+      g(`applyExamIgnores(state.students[0]);
+         state.ignoredCourses = {};
+         state.students[0].exams[0].ignored = false;
+         state.students[0].exams[1].ignored = false;`);
+      eq(g('JSON.stringify(ignoreCoursesBeforeWeek(9))'), JSON.stringify({ students: 0, courses: 0 }),
+         '批量忽略「第 9 周之前」不含第 9 周考试');
+      eq(g('JSON.stringify(ignoreCoursesBeforeWeek(10))'), JSON.stringify({ students: 1, courses: 1 }),
+         '批量忽略「第 10 周之前」把第 9 周考试一并忽略');
+      eq(g('state.students[0].exams[0].ignored'), true, '第 9 周考试被批量忽略');
+      eq(g('state.students[0].exams[1].ignored'), false, '第 18 周考试不受影响');
+      g('clearIgnoredCourses()');
+
+      // 导出数据携带考试忽略集合（沿用 ignoredCourses）
+      g(`state.currentCourseModalSid = '2025210001';
+         state.ignoredCourses = { '2025210001': new Set([state.students[0].exams[0].examId]) };
+         state.students[0].exams[0].ignored = true;`);
+      g(`globalThis.__oldCreate2 = URL.createObjectURL;
+         URL.createObjectURL = (b) => { globalThis.__blob2 = b; return 'blob:x'; };
+         exportData();`);
+      const exportedExamIgnored = JSON.parse(g('String(__blob2.parts[0])')).students[0];
+      ok(exportedExamIgnored.ignoredCourses.includes(examIgnoreId),
+         '导出的 JSON 在 ignoredCourses 中携带考试忽略 ID');
+      g('URL.createObjectURL = globalThis.__oldCreate2;');
+
       summary();
     });
   });

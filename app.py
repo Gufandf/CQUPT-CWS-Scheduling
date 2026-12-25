@@ -10,6 +10,7 @@ import sys
 import re
 import errno
 import hashlib
+import html as html_lib
 import random
 import socket
 import threading
@@ -364,6 +365,88 @@ def parse_weeks(raw_week):
     return sorted(set(weeks)) if weeks else []
 
 
+def fetch_exams(sid):
+    """教务在线考试安排（无需登录，HTML 表格）"""
+    try:
+        r = requests.get(
+            'https://jwzx.cqupt.edu.cn/ksap/showKsap.php',
+            params={'type': 'stu', 'id': sid},
+            headers={
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'zh-CN,zh;q=0.9',
+            },
+            timeout=10,
+            verify=False
+        )
+        return parse_exams_html(r.text, sid)
+    except requests.Timeout:
+        return None, '考试安排请求超时'
+    except requests.ConnectionError:
+        return None, '考试安排连接失败'
+    except Exception as e:
+        return None, f'考试安排错误: {str(e)[:100]}'
+
+
+def parse_exams_html(html, sid):
+    """解析 showKsap.php 返回的 HTML 考试安排表格"""
+    semester = ''
+    m = re.search(r'〉〉\s*([^<>]*?)\s*考试安排查询', html)
+    if m:
+        semester = m.group(1).strip()
+
+    exams = []
+    body_m = re.search(r'<tbody[^>]*>(.*?)</tbody>', html, re.DOTALL | re.IGNORECASE)
+    if not body_m:
+        return {'semester': semester, 'exams': []}, None
+
+    rows = re.findall(r'<tr[^>]*>(.*?)</tr>', body_m.group(1), re.DOTALL | re.IGNORECASE)
+    for row in rows:
+        cells = re.findall(r'<td[^>]*>(.*?)</td>', row, re.DOTALL | re.IGNORECASE)
+        if len(cells) < 12:
+            continue
+        vals = [html_lib.unescape(re.sub(r'<[^>]+>', '', c)).strip() for c in cells]
+
+        week_m = re.search(r'(\d+)', vals[6])
+        week = int(week_m.group(1)) if week_m else 0
+        weekday_m = re.search(r'(\d+)', vals[7])
+        weekday = int(weekday_m.group(1)) if weekday_m else 0
+
+        time_raw = vals[8]
+        period = ''
+        time_range = time_raw
+        tm = re.match(r'(第\s*\d+\s*[-–—~至]\s*\d+\s*节)\s*(.*)', time_raw)
+        if tm:
+            period = re.sub(r'\s+', '', tm.group(1))
+            time_range = tm.group(2).strip()
+
+        try:
+            no = int(vals[0])
+        except ValueError:
+            no = vals[0]
+
+        exams.append({
+            'no': no,
+            'sid': vals[1],
+            'name': vals[2],
+            'examType': vals[3],
+            'courseNum': vals[4],
+            'course': vals[5],
+            'week': week,
+            'weekRaw': vals[6],
+            'weekday': weekday,
+            'period': period,
+            'time': time_range,
+            'timeRaw': time_raw,
+            'location': vals[9],
+            'seat': vals[10],
+            'eligibility': vals[11],
+        })
+
+    exams.sort(key=lambda e: (e['week'], e['weekday'], e['time']))
+    return {'semester': semester, 'exams': exams}, None
+
+
 def generate_demo(sid):
     """生成演示数据（基于学号哈希，确保同号同数据）"""
     hv = int(hashlib.md5(sid.encode()).hexdigest()[:8], 16)
@@ -526,20 +609,32 @@ class ProxyHandler(http.server.SimpleHTTPRequestHandler):
         else:
             self.send_json_error(404, f'未知API: {parsed.path}')
 
+    def attach_exams(self, sid, result):
+        """将考试安排附加到课表结果上（失败不影响课表返回）"""
+        data, error = fetch_exams(sid)
+        if data:
+            result['exams'] = data.get('exams', [])
+            result['examSemester'] = data.get('semester', '')
+        else:
+            result['exams'] = []
+            result['examSemester'] = ''
+            result['examsError'] = error or '考试安排获取失败'
+        return result
+
     def get_kebiao(self, sid):
         """多数据源依次尝试"""
         # 1. 红岩网校
         result, error = fetch_redrock(sid)
         if result and result.get('courses'):
             result['_tried'] = 'redrock'
-            self.send_json_response(200, result)
+            self.send_json_response(200, self.attach_exams(sid, result))
             return
 
         # 2. 教务在线
         result, error = fetch_jwzx(sid)
         if result and result.get('courses'):
             result['_tried'] = 'jwzx'
-            self.send_json_response(200, result)
+            self.send_json_response(200, self.attach_exams(sid, result))
             return
 
         # 3. 无可用的课表数据源
@@ -549,7 +644,7 @@ class ProxyHandler(http.server.SimpleHTTPRequestHandler):
         """仅通过教务在线获取"""
         result, error = fetch_jwzx(sid)
         if result and result.get('courses'):
-            self.send_json_response(200, result)
+            self.send_json_response(200, self.attach_exams(sid, result))
         else:
             self.send_json_error(502, error or '教务在线获取失败')
 
