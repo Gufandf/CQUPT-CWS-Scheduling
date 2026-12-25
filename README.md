@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="templates/icon.svg" width="72" height="72" alt="重邮学生排班系统图标" />
+</p>
+
 # 重邮学生排班系统
 
 为重庆邮电大学勤工助学中心学生打印社的部门排班问题所制作的排班工具：
