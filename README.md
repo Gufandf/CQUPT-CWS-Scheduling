@@ -7,6 +7,18 @@
 为重庆邮电大学勤工助学中心学生打印社的部门排班问题所制作的排班工具：
 **输入学号 → 自动抓取教务课表 → 按空课时间排出单双周值班表 → 导出值班表 / 空课表 Excel。**
 
+## 界面预览
+
+| 日间模式（主工作区与排班锁定） | 深夜模式（完整暗色主题适配） |
+| --- | --- |
+| ![日间模式](docs/screenshots/main-light.png) | ![深夜模式](docs/screenshots/main-dark.png) |
+
+| 个人课表与手动忽略弹窗 | 值班时间模板编辑器 |
+| --- | --- |
+| ![课表预览弹窗](docs/screenshots/course-modal.png) | ![值班模板编辑器](docs/screenshots/template-editor.png) |
+
+> 注：以上截图中的学生姓名与学号均为脱敏演示数据。
+
 ## 快速开始
 
 1. 安装依赖：`pip install -r requirements.txt`
