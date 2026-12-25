@@ -479,7 +479,6 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .85; }
 .student-item:last-child { margin-bottom: 0; }
 .student-item:hover {
   background: var(--surface-hover);
-  box-shadow: inset 3px 0 0 0 var(--primary);
 }
 
 @keyframes slideInFromLeft {
@@ -508,8 +507,8 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .85; }
   transition: background var(--transition), color var(--transition);
 }
 .student-item .lock-btn:hover { color: var(--warning); background: var(--warning-light); }
-.student-item.locked { background: var(--warning-light); box-shadow: inset 3px 0 0 0 var(--warning); }
-.student-item.locked:hover { background: var(--warning-light); box-shadow: inset 3px 0 0 0 var(--warning); }
+.student-item.locked { background: var(--warning-light); box-shadow: inset 0 0 0 1px rgba(154, 85, 0, .28); }
+.student-item.locked:hover { background: var(--warning-light); box-shadow: inset 0 0 0 1px rgba(154, 85, 0, .42); }
 .student-item.locked .lock-btn { color: var(--warning); }
 .student-item.locked .lock-btn:hover { background: rgba(154, 85, 0, .16); }
 .student-item .lock-btn svg { width: 13px; height: 13px; }
