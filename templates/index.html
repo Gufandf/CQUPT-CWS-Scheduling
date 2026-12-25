@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>重邮学生排班系统</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 /* ============================================================
@@ -237,11 +238,10 @@ body {
 }
 .menu-brand-icon {
   width: 30px; height: 30px; border-radius: 8px;
-  background: var(--primary); color: var(--on-primary);
   display: inline-flex; align-items: center; justify-content: center;
-  flex-shrink: 0;
+  flex-shrink: 0; overflow: hidden;
 }
-.menu-brand-icon svg { width: 18px; height: 18px; }
+.menu-brand-icon svg { width: 30px; height: 30px; display: block; }
 .menu { position: relative; display: flex; align-items: center; }
 .menu-btn {
   border: none; background: transparent; color: var(--text-secondary);
@@ -1483,12 +1483,17 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .85; }
 
   <div class="menu-brand">
     <span class="menu-brand-icon" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="4" width="18" height="17" rx="3"/>
-        <line x1="16" y1="2" x2="16" y2="6"/>
-        <line x1="8" y1="2" x2="8" y2="6"/>
-        <line x1="3" y1="10" x2="21" y2="10"/>
-        <path d="M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/>
+      <svg viewBox="0 0 128 128" fill="none">
+        <rect width="128" height="128" rx="28" fill="#0B57D0"/>
+        <rect x="38" y="20" width="10" height="18" rx="5" fill="#D3E3FD"/>
+        <rect x="80" y="20" width="10" height="18" rx="5" fill="#D3E3FD"/>
+        <rect x="22" y="30" width="84" height="74" rx="14" fill="#FFFFFF"/>
+        <path d="M22 44C22 36.268 28.268 30 36 30H92C99.732 30 106 36.268 106 44V49H22V44Z" fill="#D3E3FD"/>
+        <rect x="32" y="59" width="28" height="14" rx="7" fill="#0B57D0"/>
+        <rect x="68" y="59" width="28" height="14" rx="7" fill="#A8C7FA"/>
+        <rect x="32" y="80" width="28" height="14" rx="7" fill="#A8C7FA"/>
+        <rect x="68" y="80" width="28" height="14" rx="7" fill="#1E8E3E"/>
+        <path d="M77.5 87L80.7 90.2L86.8 83.8" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
     </span>
     重邮学生排班系统
@@ -1905,8 +1910,20 @@ textarea#sidInput::placeholder { color: var(--text-muted); opacity: .85; }
     <div class="modal-body">
       <div style="line-height:1.9;color:var(--text-secondary);">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:12px;">
-          <div style="width:44px;height:44px;border-radius:14px;background:var(--primary);color:var(--on-primary);
-                      display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:500;flex-shrink:0;">排</div>
+          <div style="width:44px;height:44px;border-radius:12px;overflow:hidden;flex-shrink:0;">
+            <svg viewBox="0 0 128 128" width="44" height="44" fill="none" aria-hidden="true">
+              <rect width="128" height="128" rx="28" fill="#0B57D0"/>
+              <rect x="38" y="20" width="10" height="18" rx="5" fill="#D3E3FD"/>
+              <rect x="80" y="20" width="10" height="18" rx="5" fill="#D3E3FD"/>
+              <rect x="22" y="30" width="84" height="74" rx="14" fill="#FFFFFF"/>
+              <path d="M22 44C22 36.268 28.268 30 36 30H92C99.732 30 106 36.268 106 44V49H22V44Z" fill="#D3E3FD"/>
+              <rect x="32" y="59" width="28" height="14" rx="7" fill="#0B57D0"/>
+              <rect x="68" y="59" width="28" height="14" rx="7" fill="#A8C7FA"/>
+              <rect x="32" y="80" width="28" height="14" rx="7" fill="#A8C7FA"/>
+              <rect x="68" y="80" width="28" height="14" rx="7" fill="#1E8E3E"/>
+              <path d="M77.5 87L80.7 90.2L86.8 83.8" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
           <div>
             <div style="font-size:16px;font-weight:700;color:var(--text);">重邮学生排班系统</div>
             <div style="font-size:12px;color:var(--text-muted);">值班表 / 空课表自动排班工具</div>
